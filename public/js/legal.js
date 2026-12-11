@@ -27,7 +27,7 @@ const TERMS = [
 ];
 const page = (title, items) => `<div class="legal"><a class="link" href="#/${state.user ? '' : 'login'}">← Volver</a><h1>${esc(title)}</h1>
   ${items.map(([h, t], i) => `<h3>${i + 1}. ${esc(h)}</h3><p>${esc(t)}</p>`).join('')}
-  <p class="muted sm">Fotos y datos de ejercicios: Free Exercise DB (dominio público). Siluetas del mapa muscular: react-native-body-highlighter © 2022 ELABBASSI Hicham (licencia MIT).</p>
+  <p class="muted sm">Datos de ejercicios: exercises-dataset de hasaneyldrm (licencia MIT). Animaciones de ejercicios: © Gym visual (con licencia). Siluetas del mapa muscular: react-native-body-highlighter © 2022 ELABBASSI Hicham (licencia MIT).</p>
   <p class="muted sm">Desarrollado por A.T.</p>
   <p class="muted sm">${title === 'Política de privacidad' ? '<a class="link" href="#/legal/terminos">Ver términos de uso</a>' : '<a class="link" href="#/legal/privacidad">Ver política de privacidad</a>'}</p></div>`;
 route('/legal/privacidad', async (el) => { el.innerHTML = page('Política de privacidad', PRIV); document.title = 'Privacidad · RADICAL CLUB'; }, { name: 'legal', skeleton: false });

@@ -373,15 +373,10 @@ body.auth-mode .app { display: block; } body.auth-mode .main, body.auth-mode .vi
 .search-in { width: 100%; margin-bottom: 8px; }
 
 /* ---------- ejercicios con fotos + mapa muscular ---------- */
-.fig img { width: 100%; height: 100%; object-fit: cover; display: block; } .fig-nophoto { display: grid; place-items: center; height: 100%; color: #555; font-weight: 800; font-size: 13px; text-align: center; padding: 6px; }
-.ex-card .fig { aspect-ratio: 3 / 2; }
-.ex-frames { position: relative; aspect-ratio: 3 / 2; border-radius: 18px; overflow: hidden; background: #fff; box-shadow: 0 8px 30px #0008; }
-.ex-frames img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.ex-frames img.b { opacity: 0; } .ex-frames.show-b img.b { opacity: 1; }
-.ex-frames.flip img.b { animation: exflip 2.2s ease-in-out infinite; }
-@keyframes exflip { 0%, 35% { opacity: 0; } 50%, 85% { opacity: 1; } 100% { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .ex-frames.flip img.b { animation: none; } }
-.ex-pose { display: flex; margin: 8px 0 0; } .ex-pose button { flex: 1; }
+.fig img { width: 100%; height: 100%; object-fit: contain; display: block; background: #fff; } .fig-nophoto { display: grid; place-items: center; height: 100%; color: #555; font-weight: 800; font-size: 13px; text-align: center; padding: 6px; }
+.ex-card .fig { aspect-ratio: 1 / 1; } .fig.sm { aspect-ratio: 1 / 1; }
+.ex-frames { position: relative; aspect-ratio: 1 / 1; max-width: 420px; margin: 0 auto; border-radius: 18px; overflow: hidden; background: #fff; box-shadow: 0 8px 30px #0008; }
+.ex-frames img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .ex-map { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 10px 8px 12px; margin-top: 10px; }
 .dot-o.soft { background: #ffb18c; }
 .ex-filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 2px 0 6px; } .ex-filters select { flex: 1 1 150px; min-width: 0; } .ex-filters .seg { margin: 0; }

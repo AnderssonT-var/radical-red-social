@@ -1,6 +1,6 @@
 {
   "name": "radical",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "RADICAL — red social privada para gimnasio (PWA)",
   "main": "server.js",
   "scripts": {

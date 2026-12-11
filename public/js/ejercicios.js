@@ -1,5 +1,5 @@
-// Biblioteca de ejercicios: 217 ejercicios con fotos (inicio/final), mapa muscular por músculo, filtros y selector para rutinas.
-// Datos: Free Exercise DB (dominio público). Siluetas del mapa: react-native-body-highlighter (MIT).
+// Biblioteca de ejercicios: 1.326 ejercicios con animación, mapa muscular por músculo, filtros y selector para rutinas.
+// Datos: exercises-dataset de hasaneyldrm (MIT). Animaciones: © Gym visual (con licencia). Siluetas del mapa: react-native-body-highlighter (MIT).
 import { $, $$, esc, api, state, ico, empty, toast, sheet, confirmBox, actions, forms, route, render, isStaff, chip } from './core.js';
 import { mapBox, muscleName, repaintMaps, setBody, getBody } from './musclemap.js';
 
@@ -16,9 +16,10 @@ export async function loadEx(force) {
 export const exById = (id) => BYID[id] || null;
 export const exByName = (n) => BYNAME[norm(n)] || null;
 export const exFor = (row) => (row.exercise_id && BYID[row.exercise_id]) || BYNAME[norm(row.name)] || null;
-const photo = (ex, n) => `/ejercicios/${ex.img}-${n}.webp`;
-/** miniatura (foto de inicio, o el grupo muscular si el ejercicio no tiene foto) */
-export const figBox = (ex, cls = '') => `<div class="fig ${cls}">${ex.images ? `<img src="${photo(ex, 0)}" alt="" loading="lazy" decoding="async">` : `<span class="fig-nophoto">${esc(MUSCLE[ex.muscle] || '')}</span>`}</div>`;
+const anim = (ex) => `/ejercicios/a/${ex.img}.webp`; // animación (180×180)
+const thumb = (ex) => `/ejercicios/t/${ex.img}.webp`; // miniatura para listas
+/** miniatura (primer cuadro de la animación, o el grupo muscular si el ejercicio no tiene animación) */
+export const figBox = (ex, cls = '') => `<div class="fig ${cls}">${ex.images ? `<img src="${thumb(ex)}" alt="" loading="lazy" decoding="async">` : `<span class="fig-nophoto">${esc(MUSCLE[ex.muscle] || '')}</span>`}</div>`;
 const canEdit = () => isStaff() || state.user?.role === 'coach';
 const sub = (e) => [MUSCLE[e.muscle] || e.muscle, e.equipment].filter(Boolean).join(' · ');
 
@@ -31,7 +32,7 @@ const hasFilters = () => F.g || F.eq || F.lv || F.mu || F.mine || F.q;
 route('/ejercicios', async (el) => {
   await loadEx();
   el.innerHTML = `<div class="page-head"><button class="icon-btn" data-act="back" aria-label="Volver">${ico('back', 24)}</button><h2>Ejercicios</h2>${canEdit() ? `<button class="btn sm" data-act="exNew">${ico('plus', 14)} Nuevo</button>` : ''}</div>
-    <p class="muted" style="margin:-6px 0 10px">${EX.length} ejercicios con fotos: mira cómo se hace y qué músculo trabaja.</p>
+    <p class="muted" style="margin:-6px 0 10px">${EX.length} ejercicios con animación: mira cómo se hace y qué músculo trabaja.</p>
     <input class="search-in" id="ex-q" placeholder="Buscar por nombre, músculo o equipo…" value="${esc(F.q)}" autocomplete="off">
     <div id="ex-body"></div>`;
   $('#ex-q').addEventListener('input', (e) => { F.q = e.target.value; body(); });
@@ -63,9 +64,8 @@ actions.mmBody = (el) => { setBody(el.dataset.v); repaintMaps(); };
 // ---------------------------------------------------------------- detalle (fotos animadas + mapa)
 export async function openExercise(id) {
   await loadEx(); const ex = BYID[id]; if (!ex) return;
-  const two = ex.images > 1;
   const pri = ex.primary.length ? ex.primary : [], sec = ex.secondary.filter((m) => !pri.includes(m));
-  sheet(`${ex.images ? `<div class="ex-frames ${two ? 'flip' : ''}" id="ex-frames"><img src="${photo(ex, 0)}" alt="Inicio: ${esc(ex.name)}">${two ? `<img class="b" src="${photo(ex, 1)}" alt="Final: ${esc(ex.name)}">` : ''}</div>${two ? `<div class="seg ex-pose"><button class="on" data-act="exPose" data-v="auto">Animación</button><button data-act="exPose" data-v="a">Inicio</button><button data-act="exPose" data-v="b">Final</button></div>` : ''}` : ''}
+  sheet(`${ex.images ? `<div class="ex-frames" id="ex-frames"><img src="${anim(ex)}" alt="Animación: ${esc(ex.name)}"></div>` : ''}
     <div class="rt-meta" style="margin:10px 0 6px">${chip(MUSCLE[ex.muscle] || ex.muscle, 'orange sm')}${ex.equipment ? chip(ex.equipment, 'sm') : ''}${chip(LEVEL[ex.level] || ex.level, 'sm')}${ex.type ? chip(ex.type, 'sm') : ''}${ex.custom ? chip('Del gimnasio', 'sm') : ''}</div>
     ${pri.length || sec.length ? `<div class="ex-map">${mapBox({ primary: pri, secondary: sec, height: 210 })}<p class="muted sm center"><span class="dot-o"></span> Principal: <b>${esc(pri.map(muscleName).join(', ') || '—')}</b>${sec.length ? ` · <span class="dot-o soft"></span> Apoyo: ${esc(sec.map(muscleName).join(', '))}` : ''}</p></div>` : ''}
     ${ex.hint ? `<p class="muted sm" style="margin:8px 0 0">Sugerido: ${esc(ex.hint)}</p>` : ''}
@@ -74,11 +74,6 @@ export async function openExercise(id) {
     ${canEdit() && (isStaff() || ex.custom) ? `<button class="btn ghost block danger-t" style="margin-top:10px" data-act="exDel" data-id="${ex.id}">Quitar de la biblioteca</button>` : ''}`, { title: ex.name, full: true });
 }
 actions.exOpen = (el) => openExercise(+el.dataset.id);
-actions.exPose = (el) => {
-  const f = $('#ex-frames'); if (!f) return; const v = el.dataset.v;
-  f.classList.toggle('flip', v === 'auto'); f.classList.toggle('show-b', v === 'b');
-  $$('.ex-pose button').forEach((b) => b.classList.toggle('on', b === el));
-};
 actions.exDel = async (el) => {
   if (!(await confirmBox('¿Quitar este ejercicio de la biblioteca? Las rutinas que ya lo usan conservarán el nombre.', 'Quitar', true))) return;
   await api('exercises/' + el.dataset.id, { method: 'DELETE' }); $$('.sheet-wrap').forEach((w) => w.remove()); document.body.classList.remove('noscroll'); toast('Ejercicio quitado'); await loadEx(true); render();

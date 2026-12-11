@@ -69,6 +69,10 @@ public/            PWA: index.html, css/, js/, sw.js, manifest.webmanifest, icon
 
 **Stock:** al crear/editar una prenda puedes poner las unidades disponibles y el límite de "stock bajo". El contador se ve verde por encima del límite y rojo cuando quedan pocas o se agota (no se puede pedir). Cada pedido descuenta unidades y cancelarlo las devuelve; los administradores reciben un aviso cuando una prenda baja del límite. Con el stock vacío, la prenda no tiene control de inventario. En Administración → Tienda → Prendas puedes subir o bajar el stock con los botones − / +.
 
+### Biblioteca de ejercicios
+
+Menú "Ejercicios": 1.326 ejercicios con animación, músculos principales y de apoyo, pasos y recomendación de series. Los datos viven en `server/exercises-gv.json` (se cargan solos al iniciar el servidor, sin pisar los ejercicios creados por el gimnasio) y las animaciones en `public/ejercicios/a/<id>.webp` (con miniaturas en `t/`). `server/exercises-remap.json` enlaza el catálogo anterior (217 ejercicios con fotos) con el nuevo: al iniciar, las rutinas que usaban ejercicios viejos pasan a los nuevos y el catálogo viejo se elimina. Datos: exercises-dataset de hasaneyldrm (MIT). Animaciones: © Gym visual (con licencia).
+
 ## Estados de pedido, pago y rutinas
 
 - **Estados del pedido** (Administración → Tienda → Pedidos → "Cambiar estado"): Nuevo → Confirmado → En preparación → **Listo para recoger** → Entregado (o Cancelado). Puedes añadir un mensaje (ej. "Retíralo en recepción de 8 a 20 h"). El miembro recibe una notificación en cada cambio; con "Listo para recoger" además le llega un mensaje en la app que dice "¡Ya puedes recoger tu prenda!". En "Mis pedidos" ve una línea de progreso (Pedido, Pago, Preparando, Listo, Entregado).
