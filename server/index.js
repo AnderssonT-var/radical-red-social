@@ -36,6 +36,8 @@ app.set('trust proxy', 1);
 app.disable('x-powered-by');
 // Comprobación de salud (monitoreo): no requiere sesión
 app.get('/healthz', (req, res) => { try { C.db.prepare('SELECT 1').get(); res.json({ ok: true, uptime: Math.round(process.uptime()) }); } catch { res.status(503).json({ ok: false }); } });
+// Resumen de solo lectura para el Panel de Tovel (con clave propia; sin ella responde 403)
+app.get('/api/panel-tovel', require('./panel'));
 app.use(compression());
 app.use((req, res, next) => {
   const h = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin', 'X-Frame-Options': 'SAMEORIGIN', 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
