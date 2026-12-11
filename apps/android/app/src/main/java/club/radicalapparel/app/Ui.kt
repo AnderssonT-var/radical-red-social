@@ -7,6 +7,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -168,8 +170,11 @@ fun Av(url: String?, name: String, size: Dp = 40.dp, ring: Boolean = false, modi
 // ------------------------------------------------------------------ superficies
 @Composable
 fun Card(modifier: Modifier = Modifier, pad: Dp = 16.dp, onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
-    val m = modifier.clip(RoundedCornerShape(24.dp)).background(C.Card).border(1.dp, C.Line, RoundedCornerShape(24.dp))
-        .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+    val src = remember { MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+    val sc by animateFloatAsState(if (pressed) 0.975f else 1f, spring(0.7f, 600f), label = "press")
+    val m = modifier.graphicsLayer { scaleX = sc; scaleY = sc }.clip(RoundedCornerShape(24.dp)).background(C.Card).border(1.dp, C.Line, RoundedCornerShape(24.dp))
+        .then(if (onClick != null) Modifier.clickable(interactionSource = src, indication = null, onClick = onClick) else Modifier)
     Box(m.padding(pad)) { content() }
 }
 
@@ -184,11 +189,15 @@ fun Muted(text: String, modifier: Modifier = Modifier, size: Int = 13, maxLines:
 @Composable
 fun Pill(text: String, modifier: Modifier = Modifier, filled: Boolean = false, selected: Boolean = false, onClick: () -> Unit) {
     val on = filled || selected
+    val src = remember { MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+    val sc by animateFloatAsState(if (pressed) 0.93f else 1f, spring(0.6f, 700f), label = "press")
+    val bgc by androidx.compose.animation.animateColorAsState(if (on) C.Orange else C.Card2, tween(180), label = "pillbg")
     Box(
-        modifier.clip(CircleShape)
-            .background(if (on) C.Orange else C.Card2)
+        modifier.graphicsLayer { scaleX = sc; scaleY = sc }.clip(CircleShape)
+            .background(bgc)
             .border(1.dp, if (on) C.Orange else C.Line2, CircleShape)
-            .clickable(onClick = onClick)
+            .clickable(interactionSource = src, indication = null, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 9.dp),
         Alignment.Center,
     ) { Text(text, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = if (on) Color.White else C.Text, maxLines = 1) }

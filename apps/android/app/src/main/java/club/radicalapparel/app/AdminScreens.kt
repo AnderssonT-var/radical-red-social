@@ -1,5 +1,6 @@
 package club.radicalapparel.app
 
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +26,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -33,22 +35,42 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-/** Panel del equipo: resumen, validaciones pendientes y usuarios. */
+/** Pestaña inicial del panel (usada por las pruebas de captura). */
+var adminStartTab: String? = null
+
+/** Panel del equipo: resumen, validaciones, usuarios, retos, temporadas, puntos, anuncios, tienda, pagos, insignias y reportes. */
 @Composable
 fun AdminScreen(nav: NavController) {
-    var tab by remember { mutableStateOf(if (Session.isStaff) "resumen" else "validar") }
+    var tab by remember { mutableStateOf(adminStartTab ?: if (Session.isStaff) "resumen" else "validar") }
+    val tabs = buildList {
+        if (Session.isStaff) add("resumen" to "Resumen")
+        add("validar" to "Por validar")
+        if (Session.isStaff) addAll(listOf("usuarios" to "Usuarios", "retos" to "Retos", "temporadas" to "Temporadas", "puntos" to "Puntos", "anuncios" to "Anuncios",
+            "tienda" to "Tienda", "pagos" to "Pagos", "insignias" to "Insignias", "reportes" to "Reportes"))
+    }
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Panel del equipo", onBack = { nav.popBackStack() })
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (Session.isStaff) item { Pill("Resumen", selected = tab == "resumen") { tab = "resumen" } }
-            item { Pill("Por validar", selected = tab == "validar") { tab = "validar" } }
-            if (Session.isStaff) item { Pill("Usuarios", selected = tab == "usuarios") { tab = "usuarios" } }
+            items(tabs) { (k, n) -> Pill(n, selected = tab == k) { tab = k } }
         }
         Spacer(Modifier.height(8.dp))
-        when (tab) {
-            "resumen" -> AdminSummary()
-            "validar" -> AdminReview()
-            else -> AdminUsers(nav)
+        androidx.compose.animation.AnimatedContent(
+            tab, Modifier.fillMaxSize(), label = "admintab",
+            transitionSpec = { (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)) + androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(220)) { it / 24 }) togetherWith androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)) },
+        ) { t ->
+            when (t) {
+                "resumen" -> AdminSummary()
+                "validar" -> AdminReview()
+                "usuarios" -> AdminUsers(nav)
+                "retos" -> AdminChallenges()
+                "temporadas" -> AdminSeasons()
+                "puntos" -> AdminSettings()
+                "anuncios" -> AdminAnnouncements()
+                "tienda" -> AdminStore()
+                "pagos" -> AdminPayments()
+                "insignias" -> AdminBadges()
+                else -> AdminReports()
+            }
         }
     }
 }
@@ -80,8 +102,27 @@ private fun AdminSummary() {
             item {
                 Card(Modifier.fillMaxWidth()) {
                     Column {
-                        Text("Últimos 7 días", fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(bottom = 8.dp))
-                        d.a("week").objs().forEach { w -> Row(Modifier.padding(vertical = 2.dp)) { Text(dayLabel(w.s("date")), Modifier.weight(1f), color = C.Mut, fontSize = 13.sp); Text("${w.i("checkins")} asist. · ${w.i("posts")} posts · ${w.i("workouts")} entrenos", fontSize = 13.sp) } }
+                        Text("Actividad de los últimos 7 días", fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(bottom = 12.dp))
+                        val wk = d.a("week").objs()
+                        StackedBars(
+                            wk.map { runCatching { "LMXJVSD"[java.time.LocalDate.parse(it.s("date")).dayOfWeek.value - 1].toString() }.getOrDefault("·") },
+                            listOf(BarSeries("Asistencias", C.Orange, wk.map { it.i("checkins") }), BarSeries("Entrenos", Color(0xFF3B82F6), wk.map { it.i("workouts") }), BarSeries("Posts", Color(0xFF22C55E), wk.map { it.i("posts") })),
+                        )
+                    }
+                }
+            }
+            item {
+                Card(Modifier.fillMaxWidth()) {
+                    Column {
+                        Text("Más activos del mes", fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(bottom = 10.dp))
+                        val top = d.a("top").objs(); val mx = (top.maxOfOrNull { it.i("score") } ?: 1).coerceAtLeast(1)
+                        top.forEach { u ->
+                            Row(Modifier.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Av(u.s("avatar"), u.s("name"), 34.dp); Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) { Text(u.s("name"), fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1); ProgressBar(u.i("score") / mx.toFloat(), Modifier.padding(top = 4.dp)) }
+                                Text("${u.i("score")}", Modifier.padding(start = 10.dp), fontWeight = FontWeight.Black)
+                            }
+                        }
                     }
                 }
             }

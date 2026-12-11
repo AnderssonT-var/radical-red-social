@@ -1,0 +1,15 @@
+# RADICAL CLUB
+-keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+-dontwarn javax.annotation.**
+-dontwarn com.google.errorprone.annotations.**
+-keep class coil.** { *; }
+-keep class dev.chrisbanes.haze.** { *; }
+-keep class androidx.security.crypto.** { *; }
+-dontwarn com.google.crypto.tink.**
+-keep class com.google.crypto.tink.** { *; }
+-keep class org.json.** { *; }

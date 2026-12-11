@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -11,12 +13,23 @@ android {
         applicationId = "club.radicalapparel.app"
         minSdk = 28
         targetSdk = 35
-        versionCode = 2
-        versionName = "2.0.0"
+        versionCode = 3
+        versionName = "2.1.0"
+    }
+    val ksFile = rootProject.file("keystore.properties")
+    val ks = Properties().apply { if (ksFile.exists()) ksFile.inputStream().use { load(it) } }
+    signingConfigs {
+        if (ksFile.exists()) create("release") {
+            storeFile = file(ks.getProperty("storeFile")); storePassword = ks.getProperty("storePassword")
+            keyAlias = ks.getProperty("keyAlias"); keyPassword = ks.getProperty("keyPassword")
+        }
     }
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (ksFile.exists()) signingConfig = signingConfigs.getByName("release")
         }
     }
     compileOptions {

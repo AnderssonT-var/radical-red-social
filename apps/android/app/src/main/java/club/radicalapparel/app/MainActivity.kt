@@ -174,10 +174,10 @@ fun Routes(nav: NavHostController, start: String = "home") {
     val id = listOf(navArgument("id") { type = NavType.IntType })
     NavHost(
         nav, startDestination = start,
-        enterTransition = { fadeIn(tween(220)) },
-        exitTransition = { fadeOut(tween(160)) },
-        popEnterTransition = { fadeIn(tween(220)) },
-        popExitTransition = { fadeOut(tween(160)) },
+        enterTransition = { fadeIn(tween(260)) + androidx.compose.animation.slideInHorizontally(tween(320, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { it / 9 } },
+        exitTransition = { fadeOut(tween(180)) + androidx.compose.animation.slideOutHorizontally(tween(320, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { -it / 14 } },
+        popEnterTransition = { fadeIn(tween(260)) + androidx.compose.animation.slideInHorizontally(tween(320, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { -it / 14 } },
+        popExitTransition = { fadeOut(tween(180)) + androidx.compose.animation.slideOutHorizontally(tween(320, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { it / 9 } },
     ) {
         composable("home") { HomeScreen(nav) }
         composable("ranking") { RankingScreen(nav) }
