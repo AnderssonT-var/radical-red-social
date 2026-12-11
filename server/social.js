@@ -12,6 +12,9 @@ const r = express.Router();
 // =====================================================================
 // AUTENTICACIÓN
 // =====================================================================
+const COST = 12; const DUMMY = bcrypt.hashSync('radical-dummy', COST); const PW_MAX = 128;
+const IS_PROD = process.env.NODE_ENV === 'production';
+const baseUrl = (req) => (process.env.APP_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
 const attempts = new Map(); // limitador simple de intentos de login
 function tooMany(key) {
   const now = Date.now(); const a = (attempts.get(key) || []).filter((t) => now - t < 15 * 60 * 1000);
@@ -21,7 +24,7 @@ const failed = (key) => attempts.set(key, [...(attempts.get(key) || []), Date.no
 
 r.get('/config', (req, res) => {
   const first = !db.prepare('SELECT 1 FROM users LIMIT 1').get();
-  res.json({ gym: getSetting('gym.name') || 'RADICAL', invite: !first && !!getSetting('gym.invite_code'), demo: getSetting('demo') === '1', firstRun: first });
+  res.json({ gym: getSetting('gym.name') || 'RADICAL', invite: !first && !!getSetting('gym.invite_code'), demo: getSetting('demo') === '1', firstRun: first && (!IS_PROD || process.env.ALLOW_FIRST_OWNER === '1') });
 });
 
 r.post('/auth/register', (req, res) => {
@@ -29,16 +32,20 @@ r.post('/auth/register', (req, res) => {
   const name = clean(b.name, 60), email = clean(b.email, 120).toLowerCase(), username = clean(b.username, 20).toLowerCase().replace(/^@/, '');
   const password = String(b.password || ''); const gender = ['M', 'F'].includes(b.gender) ? b.gender : '';
   const first = !db.prepare('SELECT 1 FROM users LIMIT 1').get();
+  if (first && IS_PROD && process.env.ALLOW_FIRST_OWNER !== '1') return res.status(403).json({ error: 'La instalación aún no está configurada. El dueño debe definir OWNER_EMAIL y OWNER_PASSWORD.' });
+  if (tooMany('reg|' + req.ip)) return res.status(429).json({ error: 'Demasiados registros desde esta red. Intenta más tarde.' });
+  failed('reg|' + req.ip);
   const code = first ? '' : getSetting('gym.invite_code');
   if (code && clean(b.invite).toLowerCase() !== code.toLowerCase()) return res.status(400).json({ error: 'Código de invitación incorrecto' });
+  if (!(b.terms === true || b.terms === 'on' || b.terms === '1' || b.terms === 'true')) return res.status(400).json({ error: 'Debes aceptar los términos y la política de privacidad' });
   if (name.length < 2) return res.status(400).json({ error: 'Escribe tu nombre completo' });
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return res.status(400).json({ error: 'Correo no válido' });
   if (!/^[a-z0-9_.]{3,20}$/.test(username)) return res.status(400).json({ error: 'Usuario: 3-20 caracteres (letras, números, _ .)' });
-  if (password.length < 8) return res.status(400).json({ error: 'La contraseña debe tener al menos 8 caracteres' });
+  if (password.length < 8 || password.length > PW_MAX) return res.status(400).json({ error: 'La contraseña debe tener entre 8 y 128 caracteres' });
   if (db.prepare('SELECT 1 FROM users WHERE email=?').get(email)) return res.status(400).json({ error: 'Ese correo ya está registrado' });
   if (db.prepare('SELECT 1 FROM users WHERE username=?').get(username)) return res.status(400).json({ error: 'Ese usuario ya existe' });
   const id = db.prepare('INSERT INTO users(email,username,name,password_hash,gender,role,status) VALUES(?,?,?,?,?,?,?)')
-    .run(email, username, name, bcrypt.hashSync(password, 10), gender, first ? 'owner' : 'user', first ? 'active' : 'pending').lastInsertRowid;
+    .run(email, username, name, bcrypt.hashSync(password, COST), gender, first ? 'owner' : 'user', first ? 'active' : 'pending').lastInsertRowid;
   if (first) { ensureSeason(); putSetting('demo', '0'); } // el primer registro de una instalación vacía es el dueño
   else db.prepare("SELECT id FROM users WHERE role IN ('admin','owner') AND status='active'").all()
     .forEach((a) => L.notify(a.id, 'pending', `🕓 ${name} (@${username}) solicita unirse a RADICAL`, '#/admin/usuarios', id));
@@ -51,7 +58,8 @@ r.post('/auth/login', (req, res) => {
   const key = req.ip + '|' + id;
   if (tooMany(key)) return res.status(429).json({ error: 'Demasiados intentos. Espera unos minutos.' });
   const u = db.prepare('SELECT * FROM users WHERE email=? OR username=?').get(id, id.replace(/^@/, ''));
-  if (!u || !bcrypt.compareSync(pw, u.password_hash)) { failed(key); return res.status(401).json({ error: 'Correo o contraseña incorrectos' }); }
+  const okPw = bcrypt.compareSync(pw.slice(0, PW_MAX), u ? u.password_hash : DUMMY);
+  if (!u || !okPw) { failed(key); return res.status(401).json({ error: 'Correo o contraseña incorrectos' }); }
   if (u.status === 'blocked') return res.status(403).json({ error: 'Tu cuenta está bloqueada. Contacta al gimnasio.' });
   C.setSession(res, u.id);
   res.json({ ok: true, user: ownUser(u) });
@@ -61,15 +69,17 @@ r.post('/auth/logout', (req, res) => { C.clearSession(res); res.json({ ok: true 
 
 r.post('/auth/forgot', async (req, res) => {
   const email = clean(req.body?.email, 120).toLowerCase();
+  if (tooMany('fg|' + req.ip) || tooMany('fg|' + email)) return res.status(429).json({ error: 'Demasiadas solicitudes. Espera unos minutos.' });
+  failed('fg|' + req.ip); failed('fg|' + email);
   const u = db.prepare('SELECT id FROM users WHERE email=?').get(email);
   let link = null;
   if (u) {
     const token = crypto.randomBytes(24).toString('hex');
     db.prepare('INSERT INTO reset_tokens(token,user_id,expires_at) VALUES(?,?,?)')
-      .run(token, u.id, new Date(Date.now() + 3600e3).toISOString());
-    link = `${req.protocol}://${req.get('host')}/#/reset/${token}`;
+      .run(C.hashToken(token), u.id, new Date(Date.now() + 3600e3).toISOString());
+    link = `${baseUrl(req)}/#/reset/${token}`;
     const sent = mail.configured() ? await mail.send(email, 'Recupera tu acceso a RADICAL', `Hola,\n\nUsa este enlace para crear una nueva contraseña (vale 1 hora):\n${link}\n\nSi no fuiste tú, ignora este mensaje.`) : false;
-    if (!sent) console.log('[RADICAL] Enlace de recuperación para', email, '→', link);
+    if (!sent && !IS_PROD) console.log('[RADICAL] Enlace de recuperación para', email, '→', link);
     if (getSetting('demo') !== '1') link = null; // en producción el enlace solo llega por correo o se lo da el administrador
   }
   res.json({ ok: true, link, message: 'Si el correo existe, recibirás instrucciones. También puedes pedirle un enlace al administrador del gimnasio.' });
@@ -77,10 +87,10 @@ r.post('/auth/forgot', async (req, res) => {
 
 r.post('/auth/reset', (req, res) => {
   const { token, password } = req.body || {};
-  const t = db.prepare('SELECT * FROM reset_tokens WHERE token=? AND used=0').get(String(token || ''));
+  const t = db.prepare('SELECT * FROM reset_tokens WHERE token=? AND used=0').get(C.hashToken(token || ''));
   if (!t || new Date(t.expires_at) < new Date()) return res.status(400).json({ error: 'El enlace expiró o no es válido' });
-  if (String(password || '').length < 8) return res.status(400).json({ error: 'La contraseña debe tener al menos 8 caracteres' });
-  db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(bcrypt.hashSync(String(password), 10), t.user_id);
+  if (String(password || '').length < 8 || String(password).length > PW_MAX) return res.status(400).json({ error: 'La contraseña debe tener entre 8 y 128 caracteres' });
+  db.prepare('UPDATE users SET password_hash=?, token_version=token_version+1 WHERE id=?').run(bcrypt.hashSync(String(password), COST), t.user_id);
   db.prepare('UPDATE reset_tokens SET used=1 WHERE token=?').run(t.token);
   C.setSession(res, t.user_id);
   res.json({ ok: true });
@@ -105,8 +115,9 @@ r.get('/badges', (req, res) => res.json(db.prepare('SELECT code,name,description
 r.put('/me/password', (req, res) => {
   const { current, next } = req.body || {};
   if (!bcrypt.compareSync(String(current || ''), req.user.password_hash)) return res.status(400).json({ error: 'Contraseña actual incorrecta' });
-  if (String(next || '').length < 8) return res.status(400).json({ error: 'Mínimo 8 caracteres' });
-  db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(bcrypt.hashSync(String(next), 10), req.user.id);
+  if (String(next || '').length < 8 || String(next).length > PW_MAX) return res.status(400).json({ error: 'Entre 8 y 128 caracteres' });
+  db.prepare('UPDATE users SET password_hash=?, token_version=token_version+1 WHERE id=?').run(bcrypt.hashSync(String(next), COST), req.user.id);
+  C.setSession(res, req.user.id); // cierra las demás sesiones y mantiene esta
   res.json({ ok: true });
 });
 
@@ -120,8 +131,9 @@ r.put('/me', upload.single('avatar'), (req, res) => {
   if (db.prepare('SELECT 1 FROM users WHERE username=? AND id<>?').get(username, u.id)) return res.status(400).json({ error: 'Ese usuario ya existe' });
   const av = fileInfo(req.file);
   const gender = ['M', 'F', ''].includes(b.gender) ? b.gender : u.gender;
-  const age = b.age === '' ? null : num(b.age, u.age);
-  const weight = b.weight === '' ? null : num(b.weight, u.weight);
+  const rng = (v, lo, hi) => (v == null ? null : Math.min(hi, Math.max(lo, v)));
+  const age = b.age === '' ? null : rng(num(b.age, u.age), 10, 100);
+  const weight = b.weight === '' ? null : rng(num(b.weight, u.weight), 20, 400);
   const goalW = Math.min(7, Math.max(1, Math.round(num(b.weekly_goal, u.weekly_goal))));
   db.prepare(`UPDATE users SET name=?,username=?,bio=?,gender=?,age=?,weight=?,goal=?,discipline=?,weekly_goal=?,avatar=?,phone=? WHERE id=?`)
     .run(clean(b.name ?? u.name, 60) || u.name, username, clean(b.bio ?? u.bio, 220), gender, age, weight,
@@ -153,7 +165,7 @@ function profileOf(uid, me) {
   const awards = db.prepare(`SELECT a.award, s.name season FROM season_awards a JOIN seasons s ON s.id=a.season_id WHERE a.user_id=? ORDER BY s.id DESC`).all(uid);
   const out = {
     id: u.id, name: u.name, username: u.username, avatar: u.avatar, bio: u.bio, gender: u.gender, age: u.age, weight: u.weight,
-    wcat: L.weightCategory(u.weight), goal: u.goal, discipline: u.discipline, role: u.role, status: u.status, team: u.team, coach,
+    wcat: L.weightCategory(u.weight), goal: u.goal, discipline: u.discipline, role: u.role, creator: !!u.creator, status: u.status, team: u.team, coach,
     weekly_goal: u.weekly_goal, joined: u.created_at,
     posts: q("SELECT COUNT(*) c FROM posts WHERE user_id=? AND deleted=0", uid),
     followers: q('SELECT COUNT(*) c FROM follows WHERE followee_id=?', uid),
@@ -268,16 +280,25 @@ r.delete('/posts/:id', (req, res) => {
   if (!p || (p.user_id !== req.user.id && !isStaff(req.user))) return res.status(403).json({ error: 'Sin permiso' });
   db.prepare('UPDATE posts SET deleted=1 WHERE id=?').run(p.id); res.json({ ok: true });
 });
+const REACTIONS = { fire: '🔥', muscle: '💪', trophy: '🏆', bolt: '⚡', gorilla: '🦍', beast: '😤' };
+const rxMap = (id) => { const o = {}; db.prepare("SELECT COALESCE(reaction,'fire') r, COUNT(*) c FROM likes WHERE post_id=? GROUP BY r").all(id).forEach((x) => (o[x.r] = x.c)); return o; };
 r.post('/posts/:id/like', (req, res) => {
   const id = +req.params.id; const p = db.prepare('SELECT * FROM posts WHERE id=? AND deleted=0').get(id);
-  if (!p) return res.status(404).json({ error: 'No existe' });
-  const ex = db.prepare('SELECT 1 FROM likes WHERE post_id=? AND user_id=?').get(id, req.user.id);
-  if (ex) db.prepare('DELETE FROM likes WHERE post_id=? AND user_id=?').run(id, req.user.id);
-  else { db.prepare('INSERT INTO likes(post_id,user_id) VALUES(?,?)').run(id, req.user.id); L.notify(p.user_id, 'like', `A ${req.user.name} le gustó tu publicación`, `#/post/${id}`, req.user.id); }
-  res.json({ liked: !ex, likes: db.prepare('SELECT COUNT(*) c FROM likes WHERE post_id=?').get(id).c });
+  if (!p || !getPost(req.user, id)) return res.status(404).json({ error: 'No existe' });
+  const rc = Object.keys(REACTIONS).includes(req.body?.reaction) ? req.body.reaction : 'fire';
+  const ex = db.prepare('SELECT reaction FROM likes WHERE post_id=? AND user_id=?').get(id, req.user.id);
+  let mine = rc;
+  if (ex && (ex.reaction || 'fire') === rc) { db.prepare('DELETE FROM likes WHERE post_id=? AND user_id=?').run(id, req.user.id); mine = ''; } // tocar la misma reacción la quita
+  else if (ex) db.prepare('UPDATE likes SET reaction=? WHERE post_id=? AND user_id=?').run(rc, id, req.user.id);
+  else { db.prepare('INSERT INTO likes(post_id,user_id,reaction) VALUES(?,?,?)').run(id, req.user.id, rc); L.notify(p.user_id, 'like', `${REACTIONS[rc]} ${req.user.name} reaccionó a tu publicación`, `#/post/${id}`, req.user.id); }
+  res.json({ liked: !!mine, reaction: mine, likes: db.prepare('SELECT COUNT(*) c FROM likes WHERE post_id=?').get(id).c, reactions: rxMap(id) });
+});
+r.get('/posts/:id/reactions', (req, res) => {
+  const id = +req.params.id; if (!getPost(req.user, id)) return res.status(404).json({ error: 'No existe' });
+  res.json(db.prepare("SELECT u.id,u.name,u.username,u.avatar,COALESCE(l.reaction,'fire') reaction FROM likes l JOIN users u ON u.id=l.user_id WHERE l.post_id=? AND u.status='active' ORDER BY l.created_at DESC LIMIT 100").all(id));
 });
 r.post('/posts/:id/save', (req, res) => {
-  const id = +req.params.id;
+  const id = +req.params.id; if (!getPost(req.user, id)) return res.status(404).json({ error: 'No existe' });
   const ex = db.prepare('SELECT 1 FROM saves WHERE post_id=? AND user_id=?').get(id, req.user.id);
   ex ? db.prepare('DELETE FROM saves WHERE post_id=? AND user_id=?').run(id, req.user.id) : db.prepare('INSERT INTO saves(post_id,user_id) VALUES(?,?)').run(id, req.user.id);
   res.json({ saved: !ex });
@@ -286,13 +307,14 @@ r.get('/saved', (req, res) => {
   res.json(queryPosts(req.user, 'p.id IN (SELECT post_id FROM saves WHERE user_id=@me)', {}, 'ORDER BY p.created_at DESC LIMIT 60'));
 });
 r.get('/posts/:id/comments', (req, res) => {
+  if (!getPost(req.user, +req.params.id)) return res.status(404).json({ error: 'No existe' });
   res.json(db.prepare(`SELECT c.id,c.text,c.created_at,c.user_id,u.name,u.username,u.avatar FROM comments c JOIN users u ON u.id=c.user_id
     WHERE c.post_id=? AND c.deleted=0 ORDER BY c.id ASC LIMIT 200`).all(+req.params.id));
 });
 r.post('/posts/:id/comments', (req, res) => {
   const id = +req.params.id; const text = clean(req.body?.text, 500);
   const p = db.prepare('SELECT * FROM posts WHERE id=? AND deleted=0').get(id);
-  if (!p || !text) return res.status(400).json({ error: 'Comentario vacío' });
+  if (!p || !text || !getPost(req.user, id)) return res.status(400).json({ error: 'Comentario vacío' });
   const cid = db.prepare('INSERT INTO comments(post_id,user_id,text) VALUES(?,?,?)').run(id, req.user.id, text).lastInsertRowid;
   L.notify(p.user_id, 'comment', `${req.user.name} comentó: “${text.slice(0, 60)}”`, `#/post/${id}`, req.user.id);
   res.json(db.prepare('SELECT c.id,c.text,c.created_at,c.user_id,u.name,u.username,u.avatar FROM comments c JOIN users u ON u.id=c.user_id WHERE c.id=?').get(cid));
@@ -305,7 +327,9 @@ r.delete('/comments/:id', (req, res) => {
 r.post('/reports', (req, res) => {
   const type = ['post', 'comment', 'user', 'story'].includes(req.body?.type) ? req.body.type : null;
   if (!type) return res.status(400).json({ error: 'Tipo no válido' });
-  db.prepare('INSERT INTO reports(reporter_id,target_type,target_id,reason) VALUES(?,?,?,?)').run(req.user.id, type, +req.body.id, clean(req.body.reason, 300));
+  const tid = Math.round(num(req.body.id, 0)); if (!tid) return res.status(400).json({ error: 'Objetivo no válido' });
+  if (db.prepare("SELECT 1 FROM reports WHERE reporter_id=? AND target_type=? AND target_id=? AND status='open'").get(req.user.id, type, tid)) return res.json({ ok: true });
+  db.prepare('INSERT INTO reports(reporter_id,target_type,target_id,reason) VALUES(?,?,?,?)').run(req.user.id, type, tid, clean(req.body.reason, 300));
   db.prepare("SELECT id FROM users WHERE role IN ('admin','owner') AND status='active'").all().forEach((a) => L.notify(a.id, 'report', '🚩 Nuevo reporte para revisar', '#/admin/reportes', req.user.id));
   res.json({ ok: true });
 });
@@ -416,6 +440,9 @@ r.post('/messages/:uid', (req, res) => {
   const text = clean(req.body?.text, 1000); const ref = num(req.body?.ref_id);
   if (!db.prepare("SELECT 1 FROM users WHERE id=? AND status='active'").get(o) || o === req.user.id) return res.status(400).json({ error: 'Destinatario no válido' });
   if (kind === 'text' && !text) return res.status(400).json({ error: 'Mensaje vacío' });
+  if (kind === 'post' && !(ref && getPost(req.user, ref))) return res.status(400).json({ error: 'Publicación no disponible' });
+  if (kind === 'challenge' && !(ref && db.prepare('SELECT 1 FROM challenges WHERE id=?').get(ref))) return res.status(400).json({ error: 'Reto no disponible' });
+  if (kind === 'profile' && !(ref && db.prepare("SELECT 1 FROM users WHERE id=? AND status='active'").get(ref))) return res.status(400).json({ error: 'Perfil no disponible' });
   const id = db.prepare('INSERT INTO messages(from_id,to_id,text,kind,ref_id) VALUES(?,?,?,?,?)').run(req.user.id, o, text, kind, ref).lastInsertRowid;
   L.notify(o, 'message', `💬 ${req.user.name}: ${(text || 'te envió algo').slice(0, 50)}`, `#/mensajes/${req.user.id}`, req.user.id);
   res.json(hydrateMsg(db.prepare('SELECT * FROM messages WHERE id=?').get(id)));
@@ -429,5 +456,12 @@ r.get('/notifications', (req, res) => {
     WHERE n.user_id=? ORDER BY n.id DESC LIMIT 60`).all(req.user.id));
 });
 r.post('/notifications/read', (req, res) => { db.prepare('UPDATE notifications SET read=1 WHERE user_id=?').run(req.user.id); res.json({ ok: true }); });
+
+// ---- Notificaciones push (celular/computador) ----
+const push = require('./push');
+r.get('/push/key', (req, res) => res.json({ key: push.publicKey(), subscribed: push.count(req.user.id) > 0 }));
+r.post('/push/subscribe', (req, res) => { if (!push.subscribe(req.user.id, req.body?.subscription, req.headers['user-agent'])) return res.status(400).json({ error: 'Suscripción no válida' }); res.json({ ok: true }); });
+r.post('/push/unsubscribe', (req, res) => { push.unsubscribe(req.user.id, req.body?.endpoint); res.json({ ok: true }); });
+r.post('/push/test', (req, res) => { if (!push.count(req.user.id)) return res.status(400).json({ error: 'Este dispositivo no está suscrito' }); push.send(req.user.id, 'alert', 'Las notificaciones funcionan ✅', '#/notificaciones'); res.json({ ok: true }); });
 
 module.exports = r;

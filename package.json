@@ -1,13 +1,14 @@
 {
   "name": "radical",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "RADICAL — red social privada para gimnasio (PWA)",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server/index.js",
     "seed": "node server/seed.js",
-    "init": "node server/init.js"
+    "init": "node server/init.js",
+    "test": "node test/security.test.js"
   },
   "keywords": [],
   "author": "",
@@ -19,12 +20,15 @@
     "express": "^5.2.1",
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.4.0",
-    "nodemailer": "^10.0.15"
+    "nodemailer": "^10.0.15",
+    "web-push": "^4.0.0"
   },
   "engines": {
     "node": ">=22.5"
   },
   "optionalDependencies": {
-    "better-sqlite3": "^13.0.3"
-  }
+    "better-sqlite3": "^13.0.3",
+    "sharp": "^0.35.5"
+  },
+  "private": true
 }

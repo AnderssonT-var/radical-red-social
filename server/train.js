@@ -40,7 +40,9 @@ r.post('/workouts', (req, res) => {
   const b = req.body || {}; const today = L.todayStr();
   const date = /^\d{4}-\d{2}-\d{2}$/.test(b.date) ? b.date : today;
   if (date > today) return res.status(400).json({ error: 'No puedes registrar días futuros' });
-  const sets = (Array.isArray(b.sets) ? b.sets : []).map((s) => ({ exercise: clean(s.exercise, 60), sets: Math.max(1, num(s.sets, 1)), reps: Math.max(1, num(s.reps, 1)), weight: Math.max(0, num(s.weight, 0)) }))
+  if (date < L.addDays(today, -14)) return res.status(400).json({ error: 'Solo puedes registrar entrenamientos de los últimos 14 días' });
+  if (db.prepare('SELECT COUNT(*) c FROM workouts WHERE user_id=? AND date=?').get(req.user.id, date).c >= 3) return res.status(400).json({ error: 'Máximo 3 entrenamientos por día' });
+  const sets = (Array.isArray(b.sets) ? b.sets : []).map((s) => ({ exercise: clean(s.exercise, 60), sets: Math.min(50, Math.max(1, num(s.sets, 1))), reps: Math.min(500, Math.max(1, num(s.reps, 1))), weight: Math.min(1000, Math.max(0, num(s.weight, 0))) }))
     .filter((s) => s.exercise).slice(0, 40);
   if (!sets.length) return res.status(400).json({ error: 'Agrega al menos un ejercicio' });
   const title = clean(b.title, 60) || 'Entrenamiento';
@@ -49,7 +51,8 @@ r.post('/workouts', (req, res) => {
     sets.forEach((s) => db.prepare('INSERT INTO workout_sets(workout_id,exercise,sets,reps,weight) VALUES(?,?,?,?,?)').run(id, s.exercise, s.sets, s.reps, s.weight));
     return id;
   })();
-  const pts = L.award(req.user.id, 'workout', wid);
+  // un solo premio de puntos por día (aunque registre varios entrenamientos)
+  const pts = L.award(req.user.id, 'workout', +date.replace(/-/g, ''));
   let postId = null;
   if (b.publish) {
     const vol = sets.reduce((a, s) => a + s.sets * s.reps * s.weight, 0);
@@ -59,7 +62,7 @@ r.post('/workouts', (req, res) => {
   res.json({ ok: true, id: wid, points: pts, post: postId, streak: st });
 });
 r.get('/workouts', (req, res) => {
-  const uid = num(req.query.user, req.user.id);
+  const uid = isStaff(req.user) || req.user.role === 'coach' ? num(req.query.user, req.user.id) : req.user.id;
   const ws = db.prepare('SELECT * FROM workouts WHERE user_id=? ORDER BY date DESC, id DESC LIMIT 40').all(uid);
   res.json(ws.map((w) => ({ ...w, sets: db.prepare('SELECT exercise,sets,reps,weight FROM workout_sets WHERE workout_id=?').all(w.id) })));
 });
@@ -83,6 +86,7 @@ r.post('/progress', upload.single('photo'), (req, res) => {
   res.json({ ok: true, id, post });
 });
 r.get('/progress/:uid', (req, res) => {
+  if (+req.params.uid !== req.user.id && !isStaff(req.user) && req.user.role !== 'coach') return res.status(403).json({ error: 'Sin permiso' });
   res.json(db.prepare('SELECT * FROM body_progress WHERE user_id=? ORDER BY date DESC, id DESC LIMIT 60').all(+req.params.uid));
 });
 

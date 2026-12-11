@@ -1,18 +1,24 @@
 // Panel de administración (administrador y dueño). El entrenador solo ve la validación de PRs de sus alumnos.
 import { $, $$, esc, api, postForm, state, ico, avatar, ago, empty, toast, sheet, confirmBox, actions, forms, route, go, render, isStaff, num, chip, roleTag, dateShort, dateLong, hhmm, fmtResult, formObj, mediaTag, toLocalInput, TYPE_NAME, ANN, AWARD, linkify } from './core.js';
 import { adminStore } from './store.js';
+import { onCleanup } from './core.js';
+import { pagosAdmin } from './pagos.js';
+import { resenasAdmin } from './resenas.js';
 
 const TABS = [['', 'Resumen'], ['usuarios', 'Usuarios'], ['resultados', 'Resultados'], ['prs', 'PRs'], ['retos', 'Retos'], ['temporadas', 'Temporadas'], ['puntos', 'Puntos'], ['anuncios', 'Anuncios'], ['tienda', 'Tienda'], ['insignias', 'Insignias'], ['reportes', 'Reportes'], ['moderacion', 'Moderación']];
 const closeAll = () => { $$('.sheet-wrap').forEach((w) => w.remove()); document.body.classList.remove('noscroll'); };
 const seg = (opts, cur, act) => `<div class="seg">${opts.map(([k, n]) => `<button class="${cur === k ? 'on' : ''}" data-act="${act}" data-v="${k}">${n}</button>`).join('')}</div>`;
 let current = ''; let counts = {};
+const isAdminRole = () => ['admin', 'owner'].includes(state.user?.role); // el monitor lo ven el dueño y los admins (no coaches ni miembros)
 
 async function shell(el, sec) {
   current = sec; const coachOnly = !isStaff();
-  try { counts = await api('admin/dashboard'); } catch { counts = {}; }
-  const badge = { usuarios: counts.pending, resultados: counts.pendingEntries, prs: counts.pendingPrs, reportes: counts.openReports, tienda: counts.pendingOrders };
+  const safe = (pr) => pr.catch(() => null);
+  const [dash, pb, er, rb] = await Promise.all([safe(api('admin/dashboard')), isAdminRole() ? safe(api('pagos/admin/badge')) : null, isAdminRole() ? safe(api('admin/monitor/errors')) : null, isAdminRole() ? safe(api('resenas/admin/badge')) : null]);
+  counts = dash || {}; counts.payOk = !!pb; counts.pay = pb ? pb.pending : 0; if (er) counts.errors = er.counts.open; counts.rvOk = !!rb; counts.rv = rb ? rb.pending : 0;
+  const badge = { usuarios: counts.pending, resultados: counts.pendingEntries, prs: counts.pendingPrs, reportes: counts.openReports, tienda: counts.pendingOrders, errores: counts.errors, pagos: counts.pay, resenas: counts.rv };
   el.innerHTML = `<div class="page-head"><h2>${coachOnly ? 'Validar PRs' : 'Administración'}</h2></div>
-    ${coachOnly ? '' : `<div class="tabs scroller" id="ad-tabs">${TABS.map(([k, n]) => `<a class="tab ${k === sec ? 'on' : ''}" href="#/admin${k ? '/' + k : ''}">${n}${badge[k] ? `<i class="pill">${badge[k]}</i>` : ''}</a>`).join('')}</div>`}
+    ${coachOnly ? '' : `<div class="tabs scroller" id="ad-tabs">${TABS.concat(counts.payOk ? [['pagos', 'Pagos']] : [], counts.rvOk ? [['resenas', 'Reseñas']] : [], isAdminRole() ? [['errores', 'Monitor']] : []).map(([k, n]) => `<a class="tab ${k === sec ? 'on' : ''}" href="#/admin${k ? '/' + k : ''}">${n}${badge[k] ? `<i class="pill">${badge[k]}</i>` : ''}</a>`).join('')}</div>`}
     <div id="ad-body" class="ad-body"></div>`;
   $('#ad-tabs .on')?.scrollIntoView({ inline: 'center', block: 'nearest' });
   return $('#ad-body');
@@ -22,7 +28,7 @@ const reload = () => render();
 route('/admin', async (el) => { const box = await shell(el, ''); await dashboard(box); }, { name: 'admin' });
 route('/admin/(\\w+)', async (el, sec) => {
   const box = await shell(el, sec);
-  const map = { usuarios: users, resultados: entries, prs, retos: challenges, temporadas: seasons, puntos: settings, anuncios: announcements, tienda: adminStore, insignias: badges, reportes: reports, moderacion: moderation };
+  const map = { usuarios: users, resultados: entries, prs, retos: challenges, temporadas: seasons, puntos: settings, anuncios: announcements, tienda: adminStore, insignias: badges, reportes: reports, moderacion: moderation, ...(counts.payOk ? { pagos: pagosAdmin } : {}), ...(counts.rvOk ? { resenas: resenasAdmin } : {}), ...(isAdminRole() ? { errores: monitorTab } : {}) };
   if (!map[sec]) { box.innerHTML = empty('flag', 'Sección no encontrada'); return; }
   await map[sec](box);
 }, { name: 'admin' });
@@ -52,7 +58,7 @@ actions.adUF = (el) => { uf = el.dataset.v; users($('#ad-body')); };
 let userCache = [];
 async function loadUsers() {
   const list = await api(`admin/users?status=${uf}&q=${encodeURIComponent(uq)}`); userCache = list;
-  $('#ulist').innerHTML = list.length ? `<div class="card list-card">${list.map((u) => `<div class="urow"><a href="#/u/${u.id}">${avatar(u, 46)}</a><div class="grow"><b>${esc(u.name)}</b> ${roleTag(u.role)}<small class="muted block">@${esc(u.username)} · ${esc(u.email)}</small><small class="muted">Se unió ${ago(u.created_at)}</small></div>
+  $('#ulist').innerHTML = list.length ? `<div class="card list-card">${list.map((u) => `<div class="urow"><a href="#/u/${u.id}">${avatar(u, 46)}</a><div class="grow"><b>${esc(u.name)}</b> ${roleTag(u.role, u.creator)}<small class="muted block">@${esc(u.username)} · ${esc(u.email)}</small><small class="muted">Se unió ${ago(u.created_at)}</small></div>
     <div class="urow-btns">${u.status === 'pending' ? `<button class="btn sm" data-act="adApprove" data-id="${u.id}">Aprobar</button><button class="btn sm ghost" data-act="adBlock" data-id="${u.id}">Rechazar</button>`
       : `${u.status === 'blocked' ? chip('Bloqueado', 'red sm') : ''}<button class="btn sm ghost" data-act="adEditUser" data-id="${u.id}">Editar</button>`}</div></div>`).join('')}</div>` : empty('users', 'No hay usuarios en esta vista');
 }
@@ -204,7 +210,7 @@ function annForm(a) {
     ${a ? '' : `<label>Tipo<select name="kind">${Object.entries(ANN).map(([k, [n]]) => `<option value="${k}">${n}</option>`).join('')}</select></label>`}
     <label>Título<input name="title" value="${esc(a?.title || '')}" maxlength="100" required></label><label>Detalle<textarea name="body" rows="4" maxlength="1500">${esc(a?.body || '')}</textarea></label>
     ${a ? '' : `<label>Fecha y hora del evento (opcional)<input name="event_at" type="datetime-local"></label>`}
-    <label class="file">${ico('image', 20)}<span>Imagen (opcional)</span><input type="file" name="image" accept="image/*"></label>
+    <label class="drop" data-drop><span class="drop-prev"></span><span class="drop-hint">${ico('image', 28)}<b>${a?.image ? 'Cambiar imagen' : 'Imagen (opcional)'}</b><small>Toca para elegir una foto</small></span><input type="file" name="image" accept="image/*" hidden></label>
     <label class="check"><input type="checkbox" name="pinned" ${a?.pinned ? 'checked' : ''}><span>Fijar arriba del feed</span></label><label class="check"><input type="checkbox" name="in_story" ${a?.in_story ? 'checked' : ''}><span>Mostrar también en historias (24 h)</span></label>
     <button class="btn block lg" type="submit">${a ? 'Guardar' : 'Publicar'}</button></form>`, { title: a ? 'Editar anuncio' : 'Nuevo anuncio', full: true });
 }
@@ -253,3 +259,98 @@ async function moderation(box) {
 }
 actions.adModPost = async (el) => { if (!(await confirmBox('¿Eliminar esta publicación?', 'Eliminar', true))) return; await api('posts/' + el.dataset.id, { method: 'DELETE' }); $('#mp-' + el.dataset.id)?.remove(); toast('Publicación eliminada'); };
 actions.adModCm = async (el) => { if (!(await confirmBox('¿Eliminar este comentario?', 'Eliminar', true))) return; await api('comments/' + el.dataset.id, { method: 'DELETE' }); $('#mc-' + el.dataset.id)?.remove(); toast('Comentario eliminado'); };
+
+// ================================================================= Monitor del sistema (solo rol admin)
+const MON = { view: 'estado', status: 'open', source: '', level: '', q: '' };
+const bytes = (n) => n == null ? '—' : n === 0 ? '0 KB' : n > 1073741824 ? (n / 1073741824).toFixed(1) + ' GB' : n > 1048576 ? (n / 1048576).toFixed(0) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+const dur = (s) => s >= 86400 ? `${Math.floor(s / 86400)} d ${Math.floor(s % 86400 / 3600)} h` : s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min` : `${Math.floor(s / 60)} min`;
+const LV = { critical: ['Crítico', 'red'], error: ['Error', 'orange'], warn: ['Aviso', 'amber'] };
+const SRC = { servidor: 'Servidor', app: 'App del miembro' };
+let monTimer = null;
+async function monitorTab(box) {
+  clearInterval(monTimer);
+  const draw = async () => {
+    const body = $('#mon-body'); if (!body) { clearInterval(monTimer); return; }
+    try { await ({ estado: monStatus, errores: monErrors, rendimiento: monPerf, eventos: monEvents })[MON.view](body); } catch (e) { body.innerHTML = empty('flag', 'No se pudo cargar', e.message || ''); }
+  };
+  box.innerHTML = `${seg([['estado', 'Estado'], ['errores', 'Errores'], ['rendimiento', 'Rendimiento'], ['eventos', 'Eventos']], MON.view, 'monView')}<div id="mon-body"></div>`;
+  await draw();
+  if (MON.view !== 'errores') { monTimer = setInterval(draw, 15000); onCleanup(() => clearInterval(monTimer)); }
+}
+actions.monView = (el) => { MON.view = el.dataset.v; reload(); };
+
+const kpi = (i, v, l, tone = '') => `<div class="kpi ${tone}">${ico(i, 18)}<b>${v}</b><small>${l}</small></div>`;
+async function monStatus(box) {
+  const d = await api('admin/monitor/overview'); const t = d.traffic, sv = d.server, dk = d.disk;
+  const SM = { ok: ['Todo en orden', 'Sin problemas detectados', 'ok'], warn: ['Atención', 'Hay avisos por revisar', 'warn'], crit: ['Problema crítico', 'Requiere revisión ahora', 'crit'] }[d.status];
+  const max = Math.max(1, ...d.chart.map((h) => h.req));
+  const bars = d.chart.map((h) => { const hh = Math.round(h.req / max * 100), eh = h.req ? Math.round(h.e5 / h.req * hh) : 0; return `<div class="mc-col" title="${esc(h.hour.slice(11, 16))} · ${h.req} peticiones · ${h.e5} fallos · ${h.avg} ms"><i class="mc-ok" style="height:${hh - eh}%"></i><i class="mc-bad" style="height:${eh}%"></i></div>`; }).join('');
+  const diskPct = dk.total ? Math.round((1 - dk.free / dk.total) * 100) : null;
+  box.innerHTML = `<section class="mon-banner ${SM[2]}"><b>${SM[0]}</b><span>${SM[1]}</span><small>Se actualiza solo cada 15 s</small></section>
+    ${d.issues.length ? `<div class="mon-issues">${d.issues.map((i) => `<div class="mi ${i.lv}">${ico(i.lv === 'info' ? 'flag' : 'clock', 16)}<span>${esc(i.t)}</span></div>`).join('')}</div>` : ''}
+    <h4 class="blk-h">Uso ahora</h4>
+    <div class="kpis">${kpi('users', `${t.activeNow}<small> / ${t.members}</small>`, 'Miembros activos ahora (5 min)')}${kpi('bolt', t.rpm, 'Peticiones por minuto')}${kpi('clock', t.avgMs + ' ms', 'Respuesta media (24 h)', t.avgMs > 400 ? 'hot' : '')}${kpi('flag', t.e5, `Fallos del servidor (24 h)${t.req24 ? ' · ' + (t.e5 / t.req24 * 100).toFixed(2) + '%' : ''}`, t.e5 ? 'hot' : '')}${kpi('flag', d.errors.open, `Errores abiertos${d.errors.critical ? ' · ' + d.errors.critical + ' críticos' : ''}`, d.errors.open ? 'hot' : '')}${kpi('clock', t.slow, 'Peticiones lentas (24 h)', t.slow > 20 ? 'hot' : '')}</div>
+    <section class="card pad"><div class="row between"><h4 class="blk-h flat">Tráfico de las últimas 24 horas</h4><span class="legend"><i class="l1"></i>Peticiones <i class="mc-dot"></i>Fallos</span></div>
+      ${d.chart.length ? `<div class="mc">${bars}</div><div class="row between muted sm"><span>${esc(d.chart[0].hour.slice(11, 16))}</span><span>${t.req24.toLocaleString('es')} peticiones · ${t.e4} errores del cliente</span><span>ahora</span></div>` : '<p class="muted center pad">Aún no hay datos; aparecerán con el uso de la app.</p>'}</section>
+    <h4 class="blk-h">Salud del servidor</h4>
+    <div class="kpis">${kpi('shield', dur(d.uptime), `En línea sin reiniciar · ${d.restarts7} reinicio${d.restarts7 === 1 ? '' : 's'} en 7 días`)}${kpi('trend', bytes(sv.rss), `Memoria de la app · ${bytes(sv.heap)} en uso`, sv.rss > 600 * 1048576 ? 'hot' : '')}${kpi('bolt', sv.cpu + '%', `CPU de la app · carga ${sv.load[0]}`, sv.cpu > 80 ? 'hot' : '')}${kpi('clock', sv.lagAvg + ' ms', `Retraso interno · pico ${sv.lagPeak} ms`, sv.lagAvg > 200 ? 'hot' : '')}
+      ${kpi('download', diskPct == null ? '—' : (100 - diskPct) + '% libre', diskPct == null ? 'Disco' : `Disco · ${bytes(dk.free)} libres de ${bytes(dk.total)}`, diskPct > 90 ? 'hot' : '')}${kpi('grid', bytes(dk.db), 'Base de datos')}${kpi('image', bytes(dk.uploads), 'Fotos y videos subidos')}${kpi('lock', dk.lastBackup ? ago(dk.lastBackup) : 'Ninguna', `Última copia de seguridad · ${dk.backups} guardadas`, dk.backups ? '' : 'hot')}</div>
+    <p class="muted sm center" style="margin-top:10px" id="mon-node">Node ${esc(d.node)} · ${sv.cores} núcleos · servidor ${esc(d.host)}</p>
+    <div id="mon-opt"></div>
+    <div class="row gap wrap" style="margin-top:6px"><button class="btn ghost sm" data-act="monDb">Revisar integridad de la base de datos</button><span id="mon-db" class="muted sm"></span></div>`;
+  monOpt();
+}
+async function monOpt() {
+  const box = $('#mon-opt'); if (!box) return;
+  try {
+    const o = await api('admin/monitor/optimizer'), l = o.last;
+    box.innerHTML = `<h4 class="blk-h">Optimizador y notificaciones</h4><div class="kpis">
+      ${kpi('image', bytes(o.savedBytes), o.sharp ? 'Espacio ahorrado comprimiendo fotos' : 'Compresión en el servidor no disponible')}
+      ${kpi('trash', l ? ago(l.at) : 'Pendiente', l ? `Última limpieza automática · ${l.notifs + l.stories + l.errors + l.metrics + l.slow + l.events} registros viejos, ${l.files} archivos sin uso${l.vacuum ? ', base compactada' : ''}` : 'Se ejecuta sola cada noche')}
+      ${kpi('bell', o.push.devices, `Dispositivos con avisos push · ${o.push.users} miembros · ${o.push.sent} enviados desde el último inicio${o.push.failed ? ', ' + o.push.failed + ' fallidos' : ''}`, o.push.enabled ? '' : 'hot')}
+      ${kpi('trash', o.orphans.n, `Archivos sin uso (${bytes(o.orphans.bytes)}) que se borrarán en la próxima limpieza`)}</div>
+      <div class="row gap wrap"><button class="btn ghost sm" data-act="monOptNow">Optimizar ahora</button><span id="mon-optr" class="muted sm"></span></div>`;
+  } catch {}
+}
+actions.monOptNow = async (el) => { const o = $('#mon-optr'); o.textContent = 'Optimizando…'; try { const r = await api('admin/monitor/optimize', { method: 'POST' }); const msg = `<b class="ok-t">Listo</b> · ${r.files} archivos sin uso borrados (${bytes(r.freedFiles)})${r.vacuum ? ', base compactada' : ''} · ${r.ms} ms`; await monOpt(); const o2 = $('#mon-optr'); if (o2) o2.innerHTML = msg; } catch (e) { o.textContent = e.message; } };
+actions.monDb = async () => { const o = $('#mon-db'); o.textContent = 'Revisando…'; try { const r = await api('admin/monitor/dbcheck', { method: 'POST' }); o.innerHTML = r.ok ? `<b class="ok-t">Correcta</b> · ${r.ms} ms` : `<b class="danger-t">Con problemas:</b> ${esc(r.result.join('; '))}`; } catch (e) { o.textContent = e.message; } };
+
+let monQT = null;
+async function monErrors(box) {
+  const d = await api(`admin/monitor/errors?status=${MON.status}&source=${MON.source}&level=${MON.level}&q=${encodeURIComponent(MON.q)}`); const c = d.counts;
+  box.innerHTML = `${seg([['open', `Abiertos ${c.open}`], ['resolved', `Resueltos ${c.resolved}`], ['ignored', `Ignorados ${c.ignored}`]], MON.status, 'monSt')}
+    <div class="ex-filters"><input class="search-in" id="mon-q" style="margin:0;flex:1 1 160px" placeholder="Buscar en mensaje o ruta…" value="${esc(MON.q)}" autocomplete="off">
+      <select id="mon-src" aria-label="Origen"><option value="">Todo origen</option><option value="servidor" ${MON.source === 'servidor' ? 'selected' : ''}>Servidor</option><option value="app" ${MON.source === 'app' ? 'selected' : ''}>App del miembro</option></select>
+      <select id="mon-lv" aria-label="Gravedad"><option value="">Toda gravedad</option>${Object.entries(LV).map(([k, v]) => `<option value="${k}" ${MON.level === k ? 'selected' : ''}>${v[0]}</option>`).join('')}</select></div>
+    <p class="muted sm" style="margin:0 0 10px">Los errores repetidos se agrupan. “Usuarios” cuenta a cuántos miembros distintos les pasó. Si un error resuelto vuelve a ocurrir, reaparece marcado como regresión.</p>
+    ${d.items.length ? d.items.map((e) => { const [ln, lc] = LV[e.level] || LV.error; return `<article class="card pad err-item"><div class="row gap wrap">${chip(ln, lc + ' sm')}${chip(SRC[e.source] || e.source, 'sm')}${e.regression ? chip('Regresión', 'amber sm') : ''}${e.count > 1 ? chip('×' + e.count, 'orange sm') : ''}${e.users ? chip(e.users + ' usuario' + (e.users > 1 ? 's' : ''), 'sm') : ''}</div>
+      <b class="err-msg">${esc(e.message)}</b><small class="muted block">${[e.method, e.path].filter(Boolean).map(esc).join(' ')}${e.status ? ' · HTTP ' + e.status : ''}${e.user_name ? ' · ' + esc(e.user_name) : ''}</small>
+      <small class="muted block">Primera vez ${esc(ago(e.first_at))} · última ${esc(ago(e.last_at))}</small>
+      ${e.stack || e.agent ? `<details><summary class="link-btn">Ver detalle técnico</summary><pre class="err-stack">${esc(e.stack || '(sin detalle)')}</pre>${e.agent ? `<small class="muted block">${esc(e.agent)}</small>` : ''}</details>` : ''}
+      <div class="row gap wrap" style="margin-top:8px">${MON.status === 'open' ? `<button class="btn ghost sm" data-act="monSet" data-id="${e.id}" data-v="resolved">Marcar resuelto</button><button class="btn ghost sm" data-act="monSet" data-id="${e.id}" data-v="ignored">Ignorar</button>` : `<button class="btn ghost sm" data-act="monSet" data-id="${e.id}" data-v="open">Reabrir</button>`}<button class="btn ghost sm" data-act="monCopy" data-t="${esc([ln, e.source, e.message, e.method + ' ' + e.path, e.stack].filter(Boolean).join('\n'))}">Copiar</button></div></article>`; }).join('') : empty('check', MON.status === 'open' ? 'Todo en orden' : 'Nada por aquí', MON.status === 'open' ? 'No hay errores abiertos con estos filtros' : '')}
+    ${MON.status !== 'open' && d.items.length ? `<button class="btn ghost block danger-t" data-act="monClear">Vaciar resueltos e ignorados</button>` : ''}`;
+  $('#mon-q').addEventListener('input', (e) => { MON.q = e.target.value; clearTimeout(monQT); monQT = setTimeout(() => monErrors($('#mon-body')).then(() => { const q = $('#mon-q'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }), 350); });
+  $('#mon-src').addEventListener('change', (e) => { MON.source = e.target.value; monErrors($('#mon-body')); });
+  $('#mon-lv').addEventListener('change', (e) => { MON.level = e.target.value; monErrors($('#mon-body')); });
+}
+actions.monSt = (el) => { MON.status = el.dataset.v; reload(); };
+actions.monSet = async (el) => { await api(`admin/monitor/errors/${el.dataset.id}/status`, { method: 'POST', body: { status: el.dataset.v } }); reload(); };
+actions.monCopy = async (el) => { try { await navigator.clipboard.writeText(el.dataset.t); toast('Copiado', 'ok'); } catch { toast('No se pudo copiar'); } };
+actions.monClear = async () => { if (!(await confirmBox('¿Borrar todos los errores resueltos e ignorados?', 'Borrar', true))) return; await api('admin/monitor/errors', { method: 'DELETE' }); reload(); };
+
+const rtable = (rows, cols) => `<div class="tbl-wrap"><table class="tbl"><thead><tr>${cols.map((c) => `<th>${c[0]}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${cols.map((c) => `<td>${c[1](r)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+async function monPerf(box) {
+  const d = await api('admin/monitor/perf');
+  const cols = [['Ruta', (r) => `<code>${esc(r.route)}</code>`], ['Veces', (r) => r.n], ['Media', (r) => r.avg + ' ms'], ['p95', (r) => `<b class="${r.p95 > d.slow_ms ? 'danger-t' : ''}">${r.p95} ms</b>`], ['Máx', (r) => r.max + ' ms'], ['Fallos', (r) => (r.e5 ? `<b class="danger-t">${r.e5}</b>` : '0') + (r.e4 ? ` <small class="muted">+${r.e4}</small>` : '')]];
+  box.innerHTML = `<p class="muted sm" style="margin:0 0 10px">Medido desde el último inicio del servidor (${esc(ago(d.since))}). “p95” significa que el 95% de las peticiones fue más rápido que ese tiempo. Una petición se considera lenta si pasa de ${d.slow_ms} ms.</p>
+    ${d.failing.length ? `<h4 class="blk-h">Rutas con fallos</h4>${rtable(d.failing, cols)}` : ''}
+    <h4 class="blk-h">Más lentas (p95)</h4>${d.slowest.length ? rtable(d.slowest, cols) : '<p class="muted">Sin datos todavía.</p>'}
+    <h4 class="blk-h">Más usadas</h4>${d.top.length ? rtable(d.top, cols) : '<p class="muted">Sin datos todavía.</p>'}
+    <h4 class="blk-h">Peticiones lentas recientes</h4>${d.slow.length ? rtable(d.slow, [['Cuándo', (r) => esc(ago(r.at))], ['Ruta', (r) => `<code>${esc(r.route)}</code>`], ['Tardó', (r) => `<b class="danger-t">${(r.ms / 1000).toFixed(1)} s</b>`], ['HTTP', (r) => r.status], ['Usuario', (r) => esc(r.user_name || '—')]]) : '<p class="muted">Ninguna. Todo respondió rápido.</p>'}`;
+}
+const EV = { inicio: ['Inicio', 'ok-t'], cierre: ['Cierre', ''], 'caída': ['Caída', 'danger-t'], alerta: ['Alerta', 'danger-t'], 'alerta crítica': ['Alerta crítica', 'danger-t'], 'revisión base de datos': ['Revisión BD', ''] };
+async function monEvents(box) {
+  const d = await api('admin/monitor/events');
+  box.innerHTML = `<p class="muted sm" style="margin:0 0 10px">Reinicios, cierres, caídas y alertas automáticas. Las alertas también llegan como notificación a los administradores (máximo una por tipo cada hora).</p>
+    ${d.items.length ? `<div class="card list-card">${d.items.map((e) => { const [n, c] = EV[e.type] || [e.type, '']; return `<div class="act ev"><span class="grow"><b class="${c}">${esc(n)}</b><small class="muted block">${esc(e.detail)}</small></span><small class="muted">${esc(ago(e.at))}</small></div>`; }).join('')}</div>` : empty('clock', 'Sin eventos')}`;
+}

@@ -11,6 +11,20 @@ r.use(staff);
 const toSql = (v) => { const d = new Date(v); return isNaN(d) ? null : d.toISOString().replace('T', ' ').slice(0, 19); };
 const q1 = (sql, ...a) => db.prepare(sql).get(...a).c;
 
+// ---------- Copia de seguridad (solo dueño) ----------
+r.get('/backup', (req, res) => {
+  if (req.user.role !== 'owner') return res.status(403).json({ error: 'Solo el dueño puede descargar la copia' });
+  const os = require('os'), path = require('path'), fs = require('fs');
+  const f = path.join(os.tmpdir(), `radical-backup-${Date.now()}.db`);
+  try { require('./backup').make(f); } catch (e) { return res.status(500).json({ error: 'No se pudo crear la copia' }); }
+  C.audit(req, 'backup-download');
+  res.download(f, `radical-${new Date().toISOString().slice(0, 10)}.db`, () => fs.unlink(f, () => {}));
+});
+r.get('/audit', (req, res) => {
+  if (req.user.role !== 'owner') return res.status(403).json({ error: 'Solo el dueño' });
+  res.json(db.prepare('SELECT a.*, u.name actor FROM audit_log a LEFT JOIN users u ON u.id=a.actor_id ORDER BY a.id DESC LIMIT 100').all());
+});
+
 // ---------- Dashboard ----------
 r.get('/dashboard', (req, res) => {
   const today = L.todayStr(); const from = L.addDays(today, -6);
@@ -41,7 +55,7 @@ r.get('/dashboard', (req, res) => {
 // ---------- Usuarios ----------
 r.get('/users', (req, res) => {
   const st = ['pending', 'active', 'blocked'].includes(req.query.status) ? req.query.status : null; const q = '%' + clean(req.query.q, 40).toLowerCase() + '%';
-  const rows = db.prepare(`SELECT id,email,username,name,role,status,gender,weight,coach_id,team,discipline,avatar,weekly_goal,created_at FROM users
+  const rows = db.prepare(`SELECT id,creator,email,username,name,role,status,gender,weight,coach_id,team,discipline,avatar,weekly_goal,created_at FROM users
     WHERE (? IS NULL OR status=?) AND (lower(name) LIKE ? OR username LIKE ? OR email LIKE ?) ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, name LIMIT 300`).all(st, st, q, q, q);
   res.json(rows);
 });
@@ -58,13 +72,17 @@ r.put('/users/:id', (req, res) => {
   const coach = b.coach_id === '' || b.coach_id === null ? null : (num(b.coach_id, u.coach_id));
   db.prepare('UPDATE users SET name=?,role=?,status=?,coach_id=?,team=?,discipline=?,gender=?,weight=?,weekly_goal=? WHERE id=?')
     .run(clean(b.name ?? u.name, 60) || u.name, role, status, coach, clean(b.team ?? u.team, 30), clean(b.discipline ?? u.discipline, 40),
-      ['M', 'F', ''].includes(b.gender) ? b.gender : u.gender, b.weight === '' ? null : num(b.weight, u.weight), Math.min(7, Math.max(1, num(b.weekly_goal, u.weekly_goal))), id);
+      ['M', 'F', ''].includes(b.gender) ? b.gender : u.gender, b.weight === '' ? null : Math.min(400, Math.max(20, num(b.weight, u.weight) ?? 20)), Math.min(7, Math.max(1, num(b.weekly_goal, u.weekly_goal))), id);
+  if (role !== u.role || status !== u.status) { C.audit(req, 'user-update', `user:${id} ${u.role}>${role} ${u.status}>${status}`); if (status === 'blocked' || role !== u.role) db.prepare('UPDATE users SET token_version=token_version+1 WHERE id=?').run(id); }
   if (u.status === 'pending' && status === 'active') L.notify(id, 'approved', '✅ ¡Tu cuenta fue aprobada! Bienvenido a RADICAL', '#/');
   res.json({ ok: true });
 });
 r.post('/users/:id/reset-link', (req, res) => {
+  const t = db.prepare('SELECT id,role FROM users WHERE id=?').get(+req.params.id); if (!t) return res.status(404).json({ error: 'No existe' });
+  if ((t.role === 'owner' || t.role === 'admin') && req.user.role !== 'owner' && t.id !== req.user.id) return res.status(403).json({ error: 'Solo el dueño puede restablecer a administradores' });
   const token = crypto.randomBytes(24).toString('hex');
-  db.prepare('INSERT INTO reset_tokens(token,user_id,expires_at) VALUES(?,?,?)').run(token, +req.params.id, new Date(Date.now() + 24 * 3600e3).toISOString());
+  C.audit(req, 'reset-link', 'user:' + t.id);
+  db.prepare('INSERT INTO reset_tokens(token,user_id,expires_at) VALUES(?,?,?)').run(C.hashToken(token), +req.params.id, new Date(Date.now() + 24 * 3600e3).toISOString());
   res.json({ path: `/#/reset/${token}` });
 });
 
@@ -133,7 +151,7 @@ r.put('/challenges/:id', upload.fields([{ name: 'image', maxCount: 1 }, { name: 
   res.json({ ok: true });
 });
 r.delete('/challenges/:id', (req, res) => {
-  const id = +req.params.id;
+  const id = +req.params.id; C.audit(req, 'challenge-delete', 'challenge:' + id);
   db.prepare('DELETE FROM challenge_entries WHERE challenge_id=?').run(id); db.prepare('DELETE FROM challenge_joins WHERE challenge_id=?').run(id);
   db.prepare('DELETE FROM challenges WHERE id=?').run(id); res.json({ ok: true });
 });

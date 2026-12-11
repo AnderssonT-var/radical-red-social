@@ -7,19 +7,101 @@ export const state = { user: null, counters: { notifications: 0, messages: 0 }, 
 export const isStaff = (u = state.user) => u && (u.role === 'admin' || u.role === 'owner');
 
 // ---------------- API ----------------
+// Reduce las fotos en el teléfono antes de subirlas (máx. 1600 px): sube más rápido y ocupa mucho menos en el servidor
+async function shrinkImage(file) {
+  try {
+    if (!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size < 300 * 1024) return file;
+    if (file.type === 'image/png' && file.size < 1500 * 1024) return file; // los PNG pequeños pueden tener transparencia
+    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height)); const w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
+    const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.drawImage(bmp, 0, 0, w, h); bmp.close?.();
+    const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.82)); if (!blob || blob.size >= file.size) return file;
+    return new File([blob], file.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' });
+  } catch { return file; }
+}
+async function shrinkForm(fd) {
+  if (!(fd instanceof FormData)) return fd; const out = new FormData();
+  for (const [k, v] of fd.entries()) out.append(k, v instanceof File ? await shrinkImage(v) : v);
+  return out;
+}
+import { cacheFind, cachePut, cacheGet, cacheClear, cacheTrim, qAdd, qList, qDel, qCount, formToItems, itemsToForm } from './offline.js';
+// Lo que se puede guardar sin internet y subir después (solo registros que no necesitan respuesta inmediata del servidor)
+const QUEUEABLE = /^(workouts|checkin|posts|progress|prs|routines\/\d+\/advance)$/;
+const QLABEL = { workouts: 'entrenamiento', checkin: 'asistencia', posts: 'publicación', progress: 'progreso', prs: 'PR' };
+const NOCACHE = /^(auth\/(login|logout|register|forgot|reset)|push\/|admin\/monitor|counters$)/;
+const idemKey = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2));
+export const net = { stale: false, pending: 0 };
+export async function updateSync() {
+  net.pending = state.user ? await qCount(state.user.id) : 0;
+  const el = document.getElementById('offline'); if (!el) return;
+  const off = navigator.onLine === false || net.stale;
+  el.classList.toggle('sync', !off && net.pending > 0);
+  el.textContent = off ? `Sin conexión · mostrando lo último guardado${net.pending ? ` · ${net.pending} por subir` : ''}` : `Subiendo ${net.pending} pendiente${net.pending === 1 ? '' : 's'}…`;
+  el.classList.toggle('show', off || net.pending > 0);
+}
 export async function api(path, { method = 'GET', body, form } = {}) {
+  const bare = path.split('?')[0]; let lastUid = 0; try { lastUid = +localStorage.getItem('lastUid') || 0; } catch {}
+  const uid = state.user?.id || (bare === 'auth/me' ? lastUid : 0), ckey = bare === 'config' ? '0|config' : bare === 'auth/me' ? 'me|auth/me' : uid + '|' + path, cacheable = !NOCACHE.test(bare) && (uid || bare === 'config' || bare === 'auth/me');
+  const qid = state.user?.id;
   const opt = { method, credentials: 'same-origin', headers: {} };
-  if (form) opt.body = form;
+  let items = null;
+  if (form) { opt.body = await shrinkForm(form); if (method === 'POST' && QUEUEABLE.test(bare)) items = formToItems(opt.body); }
   else if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
+  const idem = method === 'POST' && QUEUEABLE.test(bare) ? idemKey() : '';
+  if (idem) opt.headers['X-Idem'] = idem;
+  let ctl, tm; if (method === 'GET' && cacheable) { ctl = new AbortController(); opt.signal = ctl.signal; tm = setTimeout(() => ctl.abort(), 12000); } // señal mala: tras 12 s se usa lo guardado
   let res;
-  try { res = await fetch('/api/' + path, opt); } catch { throw new Error('Sin conexión. Revisa tu internet.'); }
+  try { res = await fetch('/api/' + path, opt); clearTimeout(tm); if (net.stale) { net.stale = false; updateSync(); flushQueue(); } }
+  catch {
+    clearTimeout(tm);
+    if (method === 'GET' && cacheable) { let hit = (await cacheGet(ckey)) || (path.includes('?') ? await cacheGet(uid + '|' + bare) : null);
+      if (!hit && bare === 'auth/me') { hit = await cacheFind('|auth/me'); if (!hit) { try { const m = JSON.parse(localStorage.getItem('lastMe') || 'null'); if (m?.user) hit = { data: m }; } catch {} } } if (hit) { if (!net.stale) { net.stale = true; updateSync(); } return hit.data; } }
+    if (idem && qid) {
+      await qAdd({ uid: qid, path: bare, idem, label: QLABEL[bare] || 'registro', at: Date.now(), json: !form, body: form ? undefined : body, form: items });
+      await updateSync();
+      return { ok: true, queued: true, points: 0 };
+    }
+    if (navigator.onLine !== false) window.__report?.('Fallo de red al llamar /api/' + bare.replace(/\d+/g, ':id'), '', 'warn');
+    throw new Error('Sin conexión. Revisa tu internet.');
+  }
   let data = {}; try { data = await res.json(); } catch {}
   if (!res.ok) {
     const err = new Error(data.error || 'Ocurrió un error'); err.status = res.status; err.data = data;
+    if (res.status >= 500) window.__report?.(`Error ${res.status} al llamar ${method} /api/` + bare.replace(/\d+/g, ':id'), data.error || '', 'error');
     if (res.status === 401 && state.user) { state.user = null; location.hash = '#/login'; }
     throw err;
   }
+  if (method === 'GET' && cacheable) { if (bare === 'auth/me' && data.user?.id) { try { localStorage.setItem('lastUid', data.user.id); localStorage.setItem('lastMe', JSON.stringify(data)); } catch {} } cachePut(ckey, data); }
   return data;
+}
+let flushing = false;
+// Sube lo que se guardó sin conexión, en orden. Se llama al volver internet, al abrir la app y cada 30 s mientras haya pendientes.
+export async function flushQueue() {
+  if (flushing || !state.user || navigator.onLine === false) return;
+  flushing = true; let done = 0; const failed = [];
+  try {
+    const items = (await qList()).filter((i) => i.uid === state.user.id).sort((a, b) => a.id - b.id);
+    for (const it of items) {
+      let res;
+      try { res = await fetch('/api/' + it.path, { method: 'POST', credentials: 'same-origin', headers: { ...(it.json ? { 'Content-Type': 'application/json' } : {}), 'X-Idem': it.idem }, body: it.json ? JSON.stringify(it.body ?? {}) : itemsToForm(it.form) }); }
+      catch { break; }
+      if (res.ok) { await qDel(it.id); done++; continue; }
+      if (res.status === 401 || res.status >= 500) break;
+      let m = ''; try { m = (await res.json()).error; } catch {}
+      await qDel(it.id); failed.push(`${it.label}: ${m || 'error ' + res.status}`);
+    }
+  } finally { flushing = false; await updateSync(); }
+  if (done) { toast(`Se subieron ${done} elemento${done === 1 ? '' : 's'} guardado${done === 1 ? '' : 's'} sin conexión ✅`, 'ok'); try { render(); } catch {} refreshCounters(); }
+  failed.forEach((f, i) => setTimeout(() => toast('No se pudo subir tu ' + f), 3000 * (i + 1)));
+}
+export const clearOfflineData = () => { try { localStorage.removeItem('lastUid'); localStorage.removeItem('lastMe'); } catch {} return cacheClear(); };
+// Descarga en segundo plano lo principal para que la app no aparezca vacía sin internet
+export async function warmCache() {
+  if (!state.user || state.user.status !== 'active' || navigator.onLine === false) return;
+  const me = state.user.id, rk = (t) => `rankings/${t}?gender=all&wcat=all&lift=total`;
+  const list = ['feed', 'stories', 'home/extras', 'routines/mine', 'routines', 'routines?all=1', `users/${me}`, `users/${me}/posts`, `users/${me}/highlights`, `prs/${me}`, `progress/${me}`, `workouts?user=${me}`, 'workouts', 'challenges', 'seasons', rk('challenge'), rk('season'), rk('streak'), rk('strength'), rk('prs'), 'saved', 'exercises', 'polls', 'notifications', 'store/products', 'pr-exercises', 'badges'];
+  for (const p of list) { await new Promise((r) => setTimeout(r, 120)); try { await api(p); } catch {} }
+  cacheTrim();
 }
 export const postForm = (path, fd, method = 'POST') => api(path, { method, form: fd });
 
@@ -101,6 +183,7 @@ const P = {
   flag: '<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/>',
   lock: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
   clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+  wallet: '<path d="M3 7a2 2 0 0 1 2-2h13v4"/><path d="M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-3"/><path d="M21 9H5"/><path d="M21 9v6h-4a3 3 0 0 1 0-6z"/>',
   tag: '<path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/>',
   trend: '<polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/>',
   clip: '<path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/>',
@@ -108,6 +191,7 @@ const P = {
   sliders: '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
   grid: '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/>',
   download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+  chart: '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>',
   mail: '<path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/><polyline points="22,6 12,13 2,6"/>',
 };
 export function ico(name, size = 22, extra = '') {
@@ -122,13 +206,35 @@ export function avatar(u, size = 40, cls = '') {
   return `<span class="av ${cls}" style="--s:${size}px">${u?.avatar ? `<img src="${esc(u.avatar)}" alt="" loading="lazy">` : `<span class="av-ini">${esc(ini)}</span>`}</span>`;
 }
 export const chip = (txt, cls = '') => `<span class="chip ${cls}">${txt}</span>`;
-export const roleTag = (r) => (ROLE[r] ? `<span class="rtag rtag-${r}">${ROLE[r]}</span>` : '');
+export const verified = '<svg class="vfy" viewBox="0 0 24 24" width="16" height="16" role="img" aria-label="Perfil verificado"><path fill="#1d9bf0" d="M12 1.8l2.4 1.7 2.9-.2 1.2 2.7 2.6 1.3-.3 2.9L22.2 12l-1.4 2.4.3 2.9-2.6 1.3-1.2 2.7-2.9-.2L12 22.2l-2.4-1.7-2.9.2-1.2-2.7-2.6-1.3.3-2.9L1.8 12l1.4-2.4-.3-2.9 2.6-1.3 1.2-2.7 2.9.2z"/><path fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M7.6 12.2l3 3 5.8-6"/></svg>';
+export const roleTag = (r, creator) => (creator ? `${verified}<span class="rtag rtag-creator">Creador</span>` : '') + (ROLE[r] && !(creator && r === 'owner') ? `<span class="rtag rtag-${r}">${ROLE[r]}</span>` : '');
 export const empty = (icon, title, sub = '') => `<div class="empty">${ico(icon, 34)}<b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</div>`;
 export const spinner = () => '<div class="loading"><div class="spin"></div></div>';
 export const skeleton = (n = 3) => Array.from({ length: n }, () => '<div class="skel"><div class="skel-h"></div><div class="skel-b"></div></div>').join('');
 export function linkify(t) { return esc(t).replace(/@([a-z0-9_.]{3,20})/g, '<a class="mention" href="#/buscar/$1">@$1</a>').replace(/#(\w+)/g, '<span class="hash">#$1</span>').replace(/\n/g, '<br>'); }
-export const mediaTag = (url, type, cls = '') => !url ? '' : type === 'video'
-  ? `<video class="${cls}" src="${esc(url)}" playsinline controls preload="metadata"></video>` : `<img class="${cls}" src="${esc(url)}" alt="" loading="lazy">`;
+const SPK = '<svg class="vi-on" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z" fill="currentColor"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg><svg class="vi-off" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z" fill="currentColor"/><path d="m16 9 5 6m0-6-5 6"/></svg>';
+// Video tipo Instagram: se reproduce solo al verse, empieza sin sonido y tiene botón de bocina abajo a la derecha
+export const mediaTag = (url, type, cls = '', auto = false) => !url ? '' : type === 'video'
+  ? (auto ? `<div class="vwrap ${cls}"><video src="${esc(url)}" data-auto muted loop playsinline webkit-playsinline preload="metadata"></video><button type="button" class="vmute" data-act="vmute" aria-label="Activar o desactivar el sonido">${SPK}</button><i class="vpause" aria-hidden="true"></i></div>`
+    : `<video class="${cls}" src="${esc(url)}" playsinline controls preload="metadata"></video>`)
+  : `<img class="${cls}" src="${esc(url)}" alt="" loading="lazy">`;
+let soundOn = false; // la elección de sonido se mantiene mientras navegas, como en Instagram
+const vio = 'IntersectionObserver' in window ? new IntersectionObserver((ents) => ents.forEach((en) => {
+  const v = en.target; if (v.__manual) return;
+  if (en.isIntersecting && en.intersectionRatio >= 0.6) { v.muted = !soundOn; v.play().catch(() => { v.muted = true; v.play().catch(() => {}); }); } else v.pause();
+}), { threshold: [0, 0.6, 1] }) : null;
+const vsync = (w) => { w.classList.toggle('sound', soundOn); };
+export function initVideos(root = document) {
+  root.querySelectorAll('video[data-auto]:not([data-ready])').forEach((v) => { v.dataset.ready = '1'; v.muted = !soundOn; vsync(v.parentElement); vio?.observe(v); });
+}
+new MutationObserver(() => initVideos()).observe(document.documentElement, { childList: true, subtree: true });
+document.addEventListener('visibilitychange', () => { if (document.hidden) document.querySelectorAll('video[data-auto]').forEach((v) => v.pause()); });
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-act="vmute"]');
+  if (b) { e.preventDefault(); e.stopPropagation(); soundOn = !soundOn; document.querySelectorAll('video[data-auto]').forEach((v) => { v.muted = !soundOn; vsync(v.parentElement); }); const v = b.parentElement.querySelector('video'); if (soundOn && v?.paused) v.play().catch(() => {}); return; }
+  const w = e.target.closest('.vwrap'); if (!w) return; const v = w.querySelector('video');
+  if (v.paused) { v.__manual = false; v.play().catch(() => {}); w.classList.remove('paused'); } else { v.__manual = true; v.pause(); w.classList.add('paused'); }
+}, true);
 
 // ---------------- Toast ----------------
 let toastT;
@@ -150,6 +256,12 @@ export function sheet(html, { title = '', full = false, cls = '', onClose } = {}
     close() { wrap.classList.remove('open'); setTimeout(() => { wrap.remove(); if (!$('.sheet-wrap') && !$('.story-view')) document.body.classList.remove('noscroll'); onClose?.(); }, 220); },
     set(h) { $('.sheet-body', wrap).innerHTML = h; },
   };
+  // arrastrar hacia abajo desde el asa o la cabecera para cerrar (con inercia)
+  const sh = $('.sheet', wrap); let drag = null;
+  const startDrag = (e) => { if (e.target.closest('button,a,input,select,textarea')) return; drag = { y: e.clientY, t: performance.now(), dy: 0 }; sh.style.transition = 'none'; try { e.currentTarget.setPointerCapture(e.pointerId); } catch {} };
+  const moveDrag = (e) => { if (!drag) return; drag.dy = Math.max(0, e.clientY - drag.y); sh.style.transform = `translateY(${drag.dy}px)`; $('.sheet-bg', wrap).style.opacity = String(Math.max(0.2, 1 - drag.dy / 500)); };
+  const endDrag = () => { if (!drag) return; const v = drag.dy / Math.max(1, performance.now() - drag.t); const go = drag.dy > 110 || v > 0.6; drag = null; sh.style.transition = ''; $('.sheet-bg', wrap).style.opacity = ''; if (go) { sh.style.transform = ''; api.close(); } else sh.style.transform = ''; };
+  $$('.sheet-grip, .sheet-head', wrap).forEach((h) => { h.style.touchAction = 'none'; h.addEventListener('pointerdown', startDrag); h.addEventListener('pointermove', moveDrag); h.addEventListener('pointerup', endDrag); h.addEventListener('pointercancel', endDrag); });
   wrap.addEventListener('click', (e) => { if (e.target.classList.contains('sheet-bg') || e.target.closest('[data-sheet-close]')) api.close(); });
   return api;
 }
@@ -211,7 +323,8 @@ export async function render() {
     window.dispatchEvent(new CustomEvent('route', { detail: hash }));
     return;
   }
-  view.innerHTML = empty('flag', 'Página no encontrada');
+  document.body.dataset.route = 'notfound';
+  view.innerHTML = `<div class="empty nf"><img src="/img/logo-stack.svg" alt="RADICAL CLUB" width="160"><b>Esta página no existe</b><span>Puede que el enlace esté roto o ya no esté disponible.</span><a class="btn" href="#/">Volver al inicio</a></div>`;
 }
 window.addEventListener('hashchange', render);
 

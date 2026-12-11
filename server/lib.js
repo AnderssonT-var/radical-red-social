@@ -1,4 +1,5 @@
 const { db, getSetting } = require('./db');
+const push = require('./push');
 
 const TZ = process.env.TZ_GYM || 'America/Guayaquil';
 
@@ -19,11 +20,13 @@ const insNotif = db.prepare('INSERT INTO notifications(user_id,actor_id,type,tex
 function notify(userId, type, text, link = '', actorId = null) {
   if (!userId || userId === actorId) return;
   insNotif.run(userId, actorId, type, text, link);
+  push.send(userId, type, text, link);
 }
 function notifyAll(type, text, link = '', exceptId = null) {
   const users = db.prepare("SELECT id FROM users WHERE status='active'").all();
   const tx = db.transaction(() => users.forEach((u) => { if (u.id !== exceptId) insNotif.run(u.id, exceptId, type, text, link); }));
   tx();
+  users.forEach((u) => { if (u.id !== exceptId) push.send(u.id, type, text, link); });
 }
 
 // ---------- Temporada y puntos ----------
@@ -137,7 +140,7 @@ function rankRows(rows) {
   return rows;
 }
 function userLite(u) {
-  return { id: u.id, name: u.name, username: u.username, avatar: u.avatar, gender: u.gender, wcat: weightCategory(u.weight) };
+  return { id: u.id, name: u.name, username: u.username, avatar: u.avatar, creator: !!u.creator, gender: u.gender, wcat: weightCategory(u.weight) };
 }
 
 function challengeRanking(challengeId, filters = {}) {

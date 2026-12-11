@@ -24,7 +24,7 @@ async function loadRanking() {
   const body = $('#rk-body'); if (!body) return;
   const q = new URLSearchParams({ gender: rk.gender, wcat: rk.wcat, lift: rk.lift, ...(rk.challenge_id ? { challenge_id: rk.challenge_id } : {}) });
   const d = await api(`rankings/${rk.tab}?${q}`);
-  const cats = $('#rk-cat'); if (cats && !cats.options.length > 1) {}
+  const cats = $('#rk-cat');
   if (cats && cats.options.length <= 1) cats.innerHTML = '<option value="all">Todas las categorías</option>' + d.categories.map((c) => `<option ${c === rk.wcat ? 'selected' : ''}>${c}</option>`).join('');
   let head = '';
   if (rk.tab === 'challenge') {
@@ -40,10 +40,12 @@ async function loadRanking() {
   if (rk.tab === 'prs') head = '<p class="rk-note">Cantidad de récords personales validados.</p>';
   const extra = rk.tab === 'streak' ? (r) => `mejor ${r.best} sem` : rk.tab === 'strength' && rk.lift === 'total' ? (r) => `S ${r.squat} · B ${r.bench} · P ${r.deadlift}` : null;
   const unit = rk.tab === 'challenge' ? d.unit : d.unit;
-  body.innerHTML = `${head}${rankRows(d.rows, unit, { extra })}`;
+  const body2 = $('#rk-body'), pos = $('#my-pos');
+  if (!body2 || !pos) return; // la persona ya salió de esta pantalla
+  body2.innerHTML = `${head}${rankRows(d.rows, unit, { extra })}`;
   const mine = d.rows.find((r) => r.id === state.user.id);
-  $('#my-pos').innerHTML = mine ? `<span>Tu posición</span><b>#${mine.position}</b><span class="grow">${esc(fmtResult(mine.result, unit))}</span>` : '';
-  $('#my-pos').classList.toggle('show', !!mine);
+  pos.innerHTML = mine ? `<span>Tu posición</span><b>#${mine.position}</b><span class="grow">${esc(fmtResult(mine.result, unit))}</span>` : '';
+  pos.classList.toggle('show', !!mine);
 }
 route('/ranking', async (el) => {
   el.innerHTML = `<div class="page-head"><h2>Ranking</h2></div>

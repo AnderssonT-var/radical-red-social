@@ -161,12 +161,42 @@ CREATE TABLE IF NOT EXISTS announcements(
   in_story INTEGER DEFAULT 0, pinned INTEGER DEFAULT 0, deleted INTEGER DEFAULT 0,
   created_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS error_log(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, fp TEXT NOT NULL, source TEXT NOT NULL, message TEXT NOT NULL, stack TEXT DEFAULT '', path TEXT DEFAULT '', method TEXT DEFAULT '', status INTEGER,
+  user_id INTEGER, agent TEXT DEFAULT '', count INTEGER DEFAULT 1, resolved INTEGER DEFAULT 0, first_at TEXT NOT NULL DEFAULT (datetime('now')), last_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_err_fp ON error_log(fp,resolved);
+CREATE TABLE IF NOT EXISTS error_users(error_id INTEGER NOT NULL, user_id INTEGER NOT NULL, PRIMARY KEY(error_id,user_id));
+CREATE TABLE IF NOT EXISTS metrics_hourly(hour TEXT PRIMARY KEY, req INTEGER DEFAULT 0, e4 INTEGER DEFAULT 0, e5 INTEGER DEFAULT 0, ms_sum REAL DEFAULT 0, ms_max REAL DEFAULT 0, slow INTEGER DEFAULT 0, errs INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS slow_log(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL DEFAULT (datetime('now')), route TEXT, ms INTEGER, status INTEGER, user_id INTEGER);
+CREATE TABLE IF NOT EXISTS sys_events(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL DEFAULT (datetime('now')), type TEXT NOT NULL, detail TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS polls(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, question TEXT NOT NULL, multiple INTEGER DEFAULT 0, closes_at TEXT, closed INTEGER DEFAULT 0, deleted INTEGER DEFAULT 0,
+  created_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS poll_options(id INTEGER PRIMARY KEY AUTOINCREMENT, poll_id INTEGER NOT NULL, text TEXT NOT NULL, pos INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS poll_votes(poll_id INTEGER NOT NULL, option_id INTEGER NOT NULL, user_id INTEGER NOT NULL, created_at TEXT DEFAULT (datetime('now')), PRIMARY KEY(option_id,user_id));
+CREATE INDEX IF NOT EXISTS idx_pv_poll ON poll_votes(poll_id,user_id);
 CREATE TABLE IF NOT EXISTS reports(
   id INTEGER PRIMARY KEY AUTOINCREMENT, reporter_id INTEGER NOT NULL, target_type TEXT NOT NULL,
   target_id INTEGER NOT NULL, reason TEXT DEFAULT '', status TEXT DEFAULT 'open',
   created_at TEXT DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS idem_keys(k TEXT PRIMARY KEY, at TEXT DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS push_subs(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL, agent TEXT, created_at TEXT DEFAULT (datetime('now')), last_ok TEXT);
+CREATE INDEX IF NOT EXISTS idx_push_user ON push_subs(user_id);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS pay_plans(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, price_c INTEGER NOT NULL DEFAULT 0, dur INTEGER NOT NULL DEFAULT 1, unit TEXT NOT NULL DEFAULT 'months', active INTEGER NOT NULL DEFAULT 1, sort INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS payments(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, plan_id INTEGER, plan_name TEXT DEFAULT '', dur INTEGER NOT NULL DEFAULT 1, unit TEXT NOT NULL DEFAULT 'months',
+  amount_c INTEGER NOT NULL DEFAULT 0, method TEXT DEFAULT '', reference TEXT DEFAULT '', proof TEXT DEFAULT '', proof_hash TEXT DEFAULT '', note TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending', paid_on TEXT, period_start TEXT, period_end TEXT, source TEXT DEFAULT 'member',
+  created_at TEXT DEFAULT (datetime('now')), reviewed_by INTEGER, reviewed_at TEXT, reject_reason TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_pay_user ON payments(user_id, status);
+CREATE INDEX IF NOT EXISTS idx_pay_hash ON payments(proof_hash);
+CREATE TABLE IF NOT EXISTS pay_members(user_id INTEGER PRIMARY KEY, base_until TEXT, custom_price_c INTEGER, exempt INTEGER NOT NULL DEFAULT 0, note TEXT DEFAULT '', plan_id INTEGER);
+CREATE TABLE IF NOT EXISTS pay_reminders(user_id INTEGER NOT NULL, due TEXT NOT NULL, kind TEXT NOT NULL, at TEXT DEFAULT (datetime('now')), PRIMARY KEY(user_id, due, kind));
 CREATE INDEX IF NOT EXISTS idx_posts_created ON posts(created_at);
 CREATE INDEX IF NOT EXISTS idx_msgs ON messages(from_id,to_id);
 CREATE TABLE IF NOT EXISTS products(
@@ -215,13 +245,34 @@ const DEFAULT_SETTINGS = {
   'weight.bands': JSON.stringify([65, 80, 95]), // <65, 65-80, 80-95, 95+
 };
 for (const c of ["pay_status TEXT DEFAULT 'pendiente'", "pay_proof TEXT DEFAULT ''", "pay_note TEXT DEFAULT ''", "status_note TEXT DEFAULT ''"]) { try { db.exec('ALTER TABLE orders ADD COLUMN ' + c); } catch {} } // pago y estado detallado
+for (const c of ['owner_id INTEGER', 'assigned_by INTEGER', "note TEXT DEFAULT ''"]) { try { db.exec('ALTER TABLE routines ADD COLUMN ' + c); } catch {} } // rutinas personales / asignadas
+for (const c of ['drop_sets INTEGER DEFAULT 0', "drop_note TEXT DEFAULT ''", "tip TEXT DEFAULT ''"]) { try { db.exec('ALTER TABLE routine_exercises ADD COLUMN ' + c); } catch {} } // drop sets y sugerencias
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_routine_owner ON routines(owner_id)'); } catch {}
+try { db.exec('ALTER TABLE routine_exercises ADD COLUMN exercise_id INTEGER'); } catch {} // enlace a la biblioteca de ejercicios
+db.exec(`CREATE TABLE IF NOT EXISTS exercises(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT UNIQUE NOT NULL, name TEXT NOT NULL, muscle TEXT NOT NULL, secondary TEXT DEFAULT '[]', equipment TEXT DEFAULT '', level TEXT DEFAULT 'principiante',
+  view TEXT DEFAULT 'side', pose_a TEXT DEFAULT '{}', pose_b TEXT, props TEXT DEFAULT '[]', steps TEXT DEFAULT '[]', tip TEXT DEFAULT '', custom INTEGER DEFAULT 0, active INTEGER DEFAULT 1, created_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE INDEX IF NOT EXISTS idx_ex_muscle ON exercises(muscle,active);`);
+for (const c of ["images INTEGER DEFAULT 0", "prim TEXT DEFAULT '[]'", "sec2 TEXT DEFAULT '[]'", "etype TEXT DEFAULT ''", "hint TEXT DEFAULT ''"]) { try { db.exec('ALTER TABLE exercises ADD COLUMN ' + c); } catch {} } // fotos y músculos (Free Exercise DB)
 try { db.exec('ALTER TABLE products ADD COLUMN stock INTEGER'); } catch {} // stock (NULL = sin control)
 try { db.exec('ALTER TABLE products ADD COLUMN low_stock INTEGER DEFAULT 5'); } catch {} // umbral de stock bajo
 try { db.exec("ALTER TABLE users ADD COLUMN phone TEXT DEFAULT ''"); } catch {} // migración: teléfono del miembro
+try { db.exec('ALTER TABLE users ADD COLUMN token_version INTEGER DEFAULT 0'); } catch {} // revocación de sesiones
+try { db.exec('ALTER TABLE users ADD COLUMN last_login TEXT'); } catch {}
+try { db.exec("ALTER TABLE likes ADD COLUMN reaction TEXT DEFAULT 'fire'"); } catch {} // reacciones de gimnasio
+try { db.exec('ALTER TABLE users ADD COLUMN creator INTEGER DEFAULT 0'); } catch {} // creador de la plataforma: perfil verificado
+db.exec('CREATE TABLE IF NOT EXISTS audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT DEFAULT (datetime(\'now\')), actor_id INTEGER, action TEXT, target TEXT, ip TEXT)');
 const getSetting = db.prepare('SELECT value FROM settings WHERE key=?');
 const putSetting = db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
 for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) {
   if (!getSetting.get(k)) putSetting.run(k, String(v));
+}
+if (!db.prepare('SELECT 1 FROM pay_plans LIMIT 1').get()) db.prepare("INSERT INTO pay_plans(name,price_c,dur,unit,sort) VALUES('Mensual',2500,1,'months',1)").run();
+// v2: precios del gimnasio (mensual $25, diario $2). Solo corrige el valor de ejemplo si el dueño no lo había cambiado.
+if (!db.prepare("SELECT 1 FROM settings WHERE key='pay.seed_v2'").get()) {
+  db.prepare("UPDATE pay_plans SET price_c=2500 WHERE name='Mensual' AND price_c=3000").run();
+  if (!db.prepare("SELECT 1 FROM pay_plans WHERE unit='days' AND dur=1").get()) db.prepare("INSERT INTO pay_plans(name,price_c,dur,unit,sort) VALUES('Diario',200,1,'days',2)").run();
+  putSetting.run('pay.seed_v2', '1');
 }
 const DEFAULT_PR_EXERCISES = [
   ['squat', 'Sentadilla'], ['bench', 'Press banca'], ['deadlift', 'Peso muerto'],
@@ -247,5 +298,7 @@ const DEFAULT_BADGES = [
 ];
 const insBadge = db.prepare('INSERT OR IGNORE INTO badges(code,name,description,icon) VALUES(?,?,?,?)');
 DEFAULT_BADGES.forEach((b) => insBadge.run(...b));
+
+for (const c of ["level TEXT DEFAULT 'error'", 'regression INTEGER DEFAULT 0']) { try { db.exec('ALTER TABLE error_log ADD COLUMN ' + c); } catch {} } // monitor: gravedad y regresiones
 
 module.exports = { db, getSetting: (k) => getSetting.get(k)?.value, putSetting: (k, v) => putSetting.run(k, String(v)) };

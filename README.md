@@ -6,18 +6,6 @@ rankings, rachas, puntos, temporadas, insignias y panel de administración. Pens
 **Stack:** Node.js 22+ · Express · SQLite (un solo archivo) · JavaScript vanilla (sin build) · Service Worker + manifest (instalable).
 
 ---
-
-## Capturas
-
-**Demo interactiva (datos ficticios):** [anderssont-var.github.io/AnderssonT-var.github/demos/radical/](https://anderssont-var.github.io/AnderssonT-var.github/demos/radical/)
-
-<p>
-  <img src="docs/capturas/feed.jpg" alt="Inicio: historias, reto de la semana y rutina del día" width="23%">
-  <img src="docs/capturas/retos.jpg" alt="Retos en curso y próximos" width="23%">
-  <img src="docs/capturas/ranking.jpg" alt="Ranking del reto semanal" width="23%">
-  <img src="docs/capturas/perfil.jpg" alt="Perfil con racha, puntos e insignias" width="23%">
-</p>
-
 ## 1. Probarla en tu computador
 ```bash
 npm install
@@ -26,26 +14,38 @@ RADICAL_DEMO=1 npm start        # http://localhost:3000  (carga datos de ejemplo
 Cuentas demo (contraseña `radical123`): `andersson@radical.test` (dueño) · `maria@radical.test` (admin) · `gabriel@radical.test` (coach) · `diego@radical.test`, `carlos@…`, `laura@…`, `mateo@…` (miembros) · `sofia@…` (pendiente de aprobar).
 Para empezar de cero: borra la carpeta `data/` y arranca **sin** `RADICAL_DEMO`.
 
-## 2. Publicarla en Hostinger
-Hostinger ofrece **Node.js Web Apps** en los planes *Business Web Hosting* y *Cloud* (no en Single/Premium). Elige Node **22.x o 24.x**.
+## 2. Publicarla en Hostinger (producción)
+Hostinger ofrece **Node.js Web Apps** en los planes *Business Web Hosting* y *Cloud*. Elige Node **22.x o 24.x**, tipo Express, archivo de entrada **`server.js`**.
 
-1. **Carpeta de datos (importante).** En *Administrador de archivos*, dentro de tu carpeta personal (`/home/u123456789/`), crea `radical-data` y dentro `uploads`.
-   Hostinger reemplaza los archivos de la app en cada despliegue; la base de datos y las fotos/videos **deben** vivir fuera de ella.
-2. **Sube la app.** hPanel → *Sitios web* → *Añadir sitio web* → **Node.js Apps** → *Subir archivos* → sube `radical-hostinger.zip`
-   (sin `node_modules`; Hostinger instala las dependencias solo). Archivo de entrada (*Entry file*): **`server.js`**.
-3. **Variables de entorno** (panel de despliegue → *Environment variables*), como en `.env.example`:
-   `NODE_ENV=production`, `DATA_DIR=/home/u123456789/radical-data`, `UPLOADS_DIR=/home/u123456789/radical-data/uploads`
-   y, solo si quieres ver la demo primero, `RADICAL_DEMO=1`.
-4. **Despliega**, abre tu dominio (HTTPS) y **registra tu cuenta: el primer registro de una instalación vacía es el dueño**.
-   (Regístrate tú antes de compartir el enlace.) Después los demás se registran y quedan *pendientes* hasta que los apruebes en Administración → Usuarios.
-5. **Instálala como app:** iPhone → Safari → Compartir → *Añadir a pantalla de inicio* · Android → Chrome → *Instalar app* · Escritorio → icono de instalar en la barra de Chrome/Edge.
+1. **Carpeta de datos (importante).** En el Administrador de archivos crea `radical-data` y dentro `uploads`, **fuera** de la carpeta de la app.
+   Hostinger reemplaza los archivos de la app en cada despliegue; la base de datos, las fotos y las copias de seguridad **deben** vivir fuera.
+2. **Sube la app** (`radical-hostinger.zip`, sin `node_modules`; Hostinger instala las dependencias solo).
+3. **Variables de entorno** (solo en el panel, nunca en archivos): copia `.env.example`. Obligatorias en producción:
+   `NODE_ENV=production`, `APP_URL=https://tu-dominio`, `DATA_DIR`, `UPLOADS_DIR`, `OWNER_EMAIL`, `OWNER_PASSWORD` (larga, mín. 8), `OWNER_NAME`.
+   La app **se niega a arrancar** si `RADICAL_DEMO=1` en producción o si `JWT_SECRET` (opcional) tiene menos de 32 caracteres.
+4. **Despliega.** Al primer arranque con la base vacía se crea la cuenta del dueño con esas variables. En producción el primer registro público **ya no** se convierte en dueño.
+   Comprueba `https://tu-dominio/healthz` → `{"ok":true}`.
+5. **Dominio y HTTPS:** conecta tu dominio o subdominio en hPanel, instala SSL y activa la redirección a HTTPS (la app envía HSTS).
+6. **Instálala:** iPhone → Safari → Compartir → *Añadir a pantalla de inicio* · Android → Chrome → *Instalar app*.
 
-Para pasar de demo a producción: borra `radical-data`, quita `RADICAL_DEMO` y vuelve a desplegar.
+### Lista de verificación antes de abrirla a los miembros
+- [ ] `healthz` responde y entras con la cuenta del dueño; cambia la contraseña por una que solo tú conozcas.
+- [ ] Sin `RADICAL_DEMO`; la base está vacía (sin cuentas de ejemplo).
+- [ ] Administración → Tienda → Ajustes: WhatsApp, datos de pago, destinatario de pedidos.
+- [ ] (Opcional) Código de invitación en Administración → Puntos.
+- [ ] (Opcional) SMTP para recuperar contraseña; sin él, el admin genera el enlace desde Usuarios.
+- [ ] Descarga una copia de seguridad de prueba (Dueño → `/api/admin/backup`) y guárdala.
+- [ ] Revisa los textos de **Privacidad** y **Términos** (`public/js/legal.js`) con tu asesor legal y ajústalos.
 
-### Opcionales
-* **Código de invitación** (Administración → Puntos): solo quien lo tenga puede solicitar cuenta.
-* **Recuperar contraseña por correo:** crea una cuenta de correo en Hostinger y define `SMTP_HOST/SMTP_PORT/SMTP_USER/SMTP_PASS`. Sin SMTP, el administrador genera el enlace desde Administración → Usuarios → Editar.
-* **Copias de seguridad:** descarga `radical-data` (contiene `radical.db*` y `uploads/`) de vez en cuando.
+## Seguridad y operación (lo que ya incluye)
+* **Sesiones:** cookie httpOnly + Secure + SameSite, contraseñas con bcrypt (coste 12, máx. 128), sesiones que se invalidan al cambiar contraseña, rol o bloquear a alguien.
+* **Abuso:** límite por IP (600 peticiones/min), límite de intentos de login, registro y recuperación; tiempo constante en login; verificación de `Origin` en peticiones que modifican datos.
+* **Permisos por rol** (miembro / coach / admin / dueño): un admin no puede tocar ni restablecer al dueño ni a otros admins; solo el dueño descarga copias y ve la auditoría (`/api/admin/audit`).
+* **Archivos:** solo fotos/videos reales (se verifica el contenido, no solo la extensión), máx. 120 MB, y **solo se abren con sesión iniciada** (los comprobantes de pago no son públicos).
+* **Privacidad de datos:** progreso corporal y entrenamientos solo visibles para el dueño de la cuenta, coach y administración; likes/comentarios/compartir respetan la visibilidad de la publicación; enlaces de recuperación guardados con hash y de un solo uso.
+* **Cabeceras:** CSP estricta, HSTS, nosniff, COOP/CORP, sin `x-powered-by`.
+* **Operación:** `/healthz`, copia automática diaria de la base (se conservan 14 en `DATA_DIR/backups`), cierre ordenado, registro de errores, auditoría de acciones sensibles.
+* **Pruebas:** `npm test` (permisos, subidas, sesiones, límites) y `python3 test/e2e.py` (navegador real, incluye XSS).
 
 ## 3. Cómo se usa (resumen)
 * **Miembros:** publican fotos/videos, historias (24 h), likes, comentarios, guardados, seguir, mensajes (con post/reto/perfil compartido), registran entrenamientos y PRs, participan en retos y suben video de evidencia.

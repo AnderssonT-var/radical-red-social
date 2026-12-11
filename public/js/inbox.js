@@ -1,4 +1,5 @@
 // Mensajes privados y notificaciones
+import { pushCard, pushMode } from './push.js';
 import { ORDER_ST, $, $$, esc, api, state, ico, avatar, ago, hhmm, dayLabel, linkify, empty, toast, actions, forms, route, go, onCleanup, refreshCounters, parse, chip, sheet } from './core.js';
 
 // ---------------------------------------------------------------- lista de conversaciones
@@ -50,13 +51,14 @@ forms.send = async (f) => {
 
 // ---------------------------------------------------------------- notificaciones
 const NI = { like: ['heart', 'red'], comment: ['comment', ''], follow: ['user', ''], message: ['send', ''], challenge: ['bolt', 'orange'], result_approved: ['check', 'green'], result_rejected: ['x', 'red'],
-  pr: ['trophy', 'orange'], pr_pending: ['clock', 'amber'], pr_rejected: ['x', 'red'], streak: ['flame', 'orange'], ranking: ['trophy', 'orange'], announcement: ['megaphone', 'orange'], order: ['bag', 'orange'], order_status: ['bag', 'green'], badge: ['star', 'orange'],
-  approved: ['check', 'green'], pending: ['clock', 'amber'], entry_pending: ['clock', 'amber'], report: ['flag', 'red'], tag: ['at', ''], season: ['flame', 'orange'], points: ['star', 'orange'] };
+  pr: ['trophy', 'orange'], pr_pending: ['clock', 'amber'], pr_rejected: ['x', 'red'], streak: ['flame', 'orange'], ranking: ['trophy', 'orange'], announcement: ['megaphone', 'orange'], routine: ['dumbbell', 'orange'], order: ['bag', 'orange'], order_status: ['bag', 'green'], badge: ['star', 'orange'],
+  approved: ['check', 'green'], pending: ['clock', 'amber'], entry_pending: ['clock', 'amber'], report: ['flag', 'red'], tag: ['at', ''], season: ['flame', 'orange'], poll: ['chart', 'orange'], points: ['star', 'orange'] };
 route('/notificaciones', async (el) => {
   const list = await api('notifications');
   const row = (n) => { const [i, c] = NI[n.type] || ['bell', '']; return `<a class="notif ${n.read ? '' : 'new'}" href="${esc(n.link || '#/')}"><span class="n-ic ${c}">${n.actor_avatar ? avatar({ name: n.actor_name, avatar: n.actor_avatar }, 44) : ico(i, 20)}</span><div class="grow"><span>${esc(n.text)}</span><small>${ago(n.created_at)}</small></div>${n.read ? '' : '<i class="dot-new"></i>'}</a>`; };
   const fresh = list.filter((n) => !n.read), old = list.filter((n) => n.read);
   el.innerHTML = `<div class="page-head"><h2>Notificaciones</h2>${fresh.length ? `<button class="btn sm ghost" data-act="readAll">Marcar todo como leído</button>` : ''}</div>
+    ${pushCard(true)}${pushMode() === 'on' ? `<p class="muted sm" style="margin:0 0 10px">${ico('check', 14)} Avisos activados en este dispositivo · <button class="link-btn" data-act="pushOff">Desactivar</button></p>` : ''}
     ${list.length ? `${fresh.length ? `<h4 class="blk-h">Nuevas</h4><div class="card list-card">${fresh.map(row).join('')}</div>` : ''}${old.length ? `<h4 class="blk-h">Anteriores</h4><div class="card list-card">${old.map(row).join('')}</div>` : ''}` : empty('bell', 'Todo tranquilo por aquí', 'Aquí verás likes, comentarios, retos y resultados')}`;
   if (fresh.length) { await api('notifications/read', { method: 'POST' }); refreshCounters(); }
 }, { name: 'notifications' });

@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /$
+Allow: /gym/
+Allow: /img/
+Disallow: /app
+Disallow: /api/
+Disallow: /uploads/
+
+Sitemap: https://radicalapparel.club/sitemap.xml

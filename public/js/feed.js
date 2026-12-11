@@ -1,4 +1,7 @@
+import { pushCard } from './push.js';
+import { payBanner } from './pagos.js';
 import { $, $$, esc, api, state, ico, avatar, ago, hhmm, linkify, mediaTag, roleTag, empty, toast, sheet, menuSheet, confirmBox, actions, forms, route, go, render, isStaff, num, countdown, TYPE_NAME, ANN, fmtResult, formObj, dateLong, chip, onCleanup, refreshCounters } from './core.js';
+import { likeBtn, rxSummary } from './reactions.js';
 
 const DAYS = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
 let storyGroups = [];
@@ -127,7 +130,7 @@ actions.follow = async (el) => {
 };
 actions.checkin = async () => {
   const r = await api('checkin', { method: 'POST', body: {} });
-  toast(r.points ? `¡Asistencia registrada! +${r.points} puntos` : 'Ya registraste tu asistencia hoy', r.points ? 'ok' : '');
+  toast(r.queued ? '📴 Asistencia guardada en tu teléfono; se registrará sola al volver el internet' : r.points ? `¡Asistencia registrada! +${r.points} puntos` : 'Ya registraste tu asistencia hoy', r.points || r.queued ? 'ok' : '');
   render();
 };
 
@@ -143,18 +146,18 @@ function featCard(p) {
 }
 export function postCard(p, { detail = false } = {}) {
   const k = KIND[p.kind]; const a = p.author;
-  const media = p.media ? `<div class="post-media" data-dbl="${p.id}">${mediaTag(p.media, p.media_type)}<i class="heart-pop">${ico('heart', 90)}</i></div>` : (featCard(p) ? `<div class="post-media feat-wrap" data-dbl="${p.id}">${featCard(p)}<i class="heart-pop">${ico('heart', 90)}</i></div>` : '');
+  const media = p.media ? `<div class="post-media" data-dbl="${p.id}">${mediaTag(p.media, p.media_type, '', true)}<i class="heart-pop">🔥</i></div>` : (featCard(p) ? `<div class="post-media feat-wrap" data-dbl="${p.id}">${featCard(p)}<i class="heart-pop">${ico('heart', 90)}</i></div>` : '');
   return `<article class="post" id="post-${p.id}" data-id="${p.id}">
     <header class="post-h"><a href="${a.id ? '#/u/' + a.id : '#/'}">${avatar(a, 38)}</a>
-      <div class="post-who"><a href="${a.id ? '#/u/' + a.id : '#/'}"><b>${esc(a.name)}</b></a>${roleTag(a.role)}${k && p.kind !== 'gym' ? `<span class="kind k-${p.kind}">${ico(k[0], 12)} ${k[1]}</span>` : ''}
+      <div class="post-who"><a href="${a.id ? '#/u/' + a.id : '#/'}"><b>${esc(a.name)}</b></a>${roleTag(a.role, a.creator)}${k && p.kind !== 'gym' ? `<span class="kind k-${p.kind}">${ico(k[0], 12)} ${k[1]}</span>` : ''}
         <small>${p.location ? `${ico('pin', 11)} ${esc(p.location)} · ` : ''}${ago(p.created_at)}${p.visibility === 'followers' ? ' · ' + ico('lock', 11) : ''}</small></div>
       <button class="icon-btn" data-act="postMenu" data-id="${p.id}" aria-label="Opciones">${ico('more', 22)}</button></header>
     ${media}
-    <div class="post-actions"><button class="pa like ${p.liked ? 'on' : ''}" data-act="like" data-id="${p.id}" aria-label="Me gusta">${ico('heart', 26)}</button>
+    <div class="post-actions">${likeBtn(p)}
       <button class="pa" data-act="comments" data-id="${p.id}" aria-label="Comentar">${ico('comment', 25)}</button>
       <button class="pa" data-act="share" data-kind="post" data-id="${p.id}" aria-label="Compartir">${ico('send', 24)}</button>
       <button class="pa save ${p.saved ? 'on' : ''}" data-act="save" data-id="${p.id}" aria-label="Guardar">${ico('bookmark', 25)}</button></div>
-    <div class="post-likes"><b class="lc">${num(p.likes)}</b> ${p.likes === 1 ? 'me gusta' : 'me gustas'}</div>
+    <div class="post-likes">${rxSummary(p)}</div>
     ${p.text && !(p.kind === 'result') ? `<div class="post-text"><a href="${a.id ? '#/u/' + a.id : '#/'}"><b>${esc(a.username)}</b></a> ${linkify(p.text)}</div>` : ''}
     ${p.tags.length ? `<div class="post-tags">${p.tags.map((t) => `<a href="#/u/${t.id}">@${esc(t.username)}</a>`).join(' ')}</div>` : ''}
     ${detail ? '' : `<button class="post-cm" data-act="comments" data-id="${p.id}">${p.comments ? `Ver los ${p.comments} comentarios` : 'Añade un comentario…'}</button>`}
@@ -175,12 +178,6 @@ export const routineCard = (r) => r
 export const feedItem = (i) => (i.type === 'announcement' ? annCard(i) : postCard(i));
 
 // =============================================================== Acciones de publicaciones
-actions.like = async (el) => {
-  const card = el.closest('.post'); const was = el.classList.contains('on');
-  el.classList.toggle('on', !was); el.classList.remove('pop'); void el.offsetWidth; if (!was) el.classList.add('pop');
-  try { const r = await api(`posts/${el.dataset.id}/like`, { method: 'POST' }); $$('.lc', card).forEach((n) => (n.textContent = num(r.likes))); el.classList.toggle('on', r.liked); }
-  catch (e) { el.classList.toggle('on', was); throw e; }
-};
 actions.save = async (el) => { const r = await api(`posts/${el.dataset.id}/save`, { method: 'POST' }); el.classList.toggle('on', r.saved); toast(r.saved ? 'Guardado' : 'Quitado de guardados'); };
 // doble toque = me gusta
 let lastTap = { t: 0, el: null };
@@ -255,10 +252,13 @@ async function loadMore(box, sentinel) {
   finally { feedState.loading = false; }
 }
 route('/', async (el) => {
-  const [stories, feed, ex] = await Promise.all([api('stories'), api('feed'), api('home/extras')]);
+  const [stories, feed, ex, pl, payB] = await Promise.all([api('stories'), api('feed'), api('home/extras'), api('polls').catch(() => ({ pending: 0 })), payBanner()]);
   state.extras = ex; feedState = { next: feed.next, loading: false, scope: '' };
   const items = feed.items.map(feedItem);
   el.innerHTML = `${storiesBar(stories)}
+    ${pushCard()}
+    ${payB}
+    ${pl.pending ? `<a class="poll-banner" href="#/encuestas">${ico('chart', 20)}<span><b>${pl.pending === 1 ? 'Tienes 1 encuesta por votar' : `Tienes ${pl.pending} encuestas por votar`}</b><small>Toca para dar tu opinión</small></span>${ico('chevR', 18)}</a>` : ''}
     <div class="inline-extras">${challengeCard(ex.challenge)}${routineCard(ex.routine)}${streakCard(ex)}</div>
     <div id="feed">${items.slice(0, 2).join('')}${`<div class="inline-extras">${recentBlock(ex.recent)}${activityBlock(ex.activity)}</div>`}${items.slice(2).join('')}</div>
     ${feed.items.length ? '' : empty('dumbbell', 'Aún no hay publicaciones', 'Sé el primero en publicar')}
@@ -271,7 +271,7 @@ route('/', async (el) => {
 
 route('/noticias', async (el) => {
   const feed = await api('feed?scope=news'); feedState = { next: feed.next, loading: false, scope: 'news' };
-  el.innerHTML = `<div class="page-head"><h2>Noticias</h2></div><p class="muted" style="margin:-6px 0 14px">Avisos, promociones y novedades oficiales del gimnasio.</p>
+  el.innerHTML = `<div class="page-head"><h2>Noticias</h2><a class="btn sm ghost" href="#/encuestas">${ico('chart', 14)} Encuestas</a></div><p class="muted" style="margin:-6px 0 14px">Avisos, promociones y novedades oficiales del gimnasio.</p>
     <div id="feed">${feed.items.map(feedItem).join('')}</div>
     ${feed.items.length ? '' : empty('megaphone', 'Sin noticias por ahora', 'Aquí verás los avisos y novedades del gimnasio')}
     <div id="sentinel" class="sentinel">${feed.next ? '<div class="spin"></div>' : feed.items.length ? '<p class="muted center pad">Estás al día 💪</p>' : ''}</div>`;

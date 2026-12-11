@@ -1,6 +1,6 @@
 // Service worker RADICAL: la app (shell) funciona al abrirse sin red; los datos siempre vienen del servidor.
-const VERSION = 'radical-v1';
-const SHELL = ['/', '/css/app.css', '/js/main.js', '/js/core.js', '/js/feed.js', '/js/game.js', '/js/profile.js', '/js/compose.js', '/js/inbox.js', '/js/admin.js',
+const VERSION = 'radical-v32';
+const SHELL = ['/', '/app', '/css/app.css', '/js/main.js', '/js/core.js', '/js/feed.js', '/js/game.js', '/js/profile.js', '/js/compose.js', '/js/inbox.js', '/js/admin.js', '/js/pagos.js', '/js/store.js', '/js/rutinas.js', '/js/encuestas.js', '/js/push.js', '/js/offline.js', '/js/legal.js', '/img/logo-mark.svg', '/img/logo-h.svg', '/img/logo-stack.svg',
   '/manifest.webmanifest', '/icons/icon-192.png', '/fonts/Inter-Medium.woff2', '/fonts/Inter-SemiBold.woff2', '/fonts/Inter-ExtraBold.woff2'];
 
 self.addEventListener('install', (e) => {
@@ -10,7 +10,7 @@ self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== VERSION).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', (e) => {
-  const req = e.request; const url = new URL(req.url);
+  let req = e.request; const url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== location.origin) return;
   if (url.pathname.startsWith('/api/')) return; // datos: nunca desde caché
   if (url.pathname.startsWith('/uploads/')) { // fotos/videos: caché a medida que se ven (los videos con rango no se cachean)
@@ -21,9 +21,30 @@ self.addEventListener('fetch', (e) => {
     }).catch(() => fetch(req)));
     return;
   }
-  // Código y estilos: red primero, caché de respaldo (así las actualizaciones llegan siempre)
-  e.respondWith(fetch(req).then((res) => {
-    if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(req, copy)); }
-    return res;
-  }).catch(() => caches.match(req).then((r) => r || caches.match('/'))));
+  if (req.mode === 'navigate' && (url.pathname === '/app' || (url.pathname === '/' && url.searchParams.has('source')))) req = new Request('/app'); // la app instalada siempre abre la app
+  // Código y estilos: desde la caché al instante y se refresca en segundo plano (cada versión precarga todo el shell al instalarse)
+  e.respondWith(caches.open(VERSION).then(async (c) => {
+    const hit = await c.match(req, { ignoreSearch: true });
+    const net = fetch(req).then((res) => { if (res.ok) c.put(req, res.clone()); return res; });
+    if (hit) { net.catch(() => {}); return hit; }
+    return net.catch(() => c.match(req.mode === 'navigate' && new URL(req.url).pathname === '/app' ? '/app' : '/'));
+  }));
+});
+
+// ---- Notificaciones push ----
+self.addEventListener('push', (e) => {
+  let d = {}; try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data && e.data.text() }; }
+  e.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    if (wins.some((w) => w.visibilityState === 'visible' && w.focused)) return; // si estás usando la app, ya la ves dentro
+    if (self.navigator && 'setAppBadge' in self.navigator && d.badge) self.navigator.setAppBadge(d.badge).catch(() => {});
+    await self.registration.showNotification(d.title || 'RADICAL', { body: d.body || '', icon: '/icons/icon-192.png', badge: '/icons/icon-192.png', tag: d.tag || 'radical', renotify: true, data: { url: d.url || '/#/notificaciones' } });
+  })());
+});
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close(); const url = (e.notification.data && e.notification.data.url) || '/';
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((ws) => {
+    for (const w of ws) if ('focus' in w) { w.navigate && w.navigate(url).catch(() => {}); return w.focus(); }
+    return self.clients.openWindow(url);
+  }));
 });

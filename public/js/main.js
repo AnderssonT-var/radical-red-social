@@ -1,12 +1,15 @@
 // Arranque de la app: sesión, pantallas de acceso, navegación (barra inferior / menú lateral) y PWA
 import { $, $$, esc, api, state, ico, avatar, toast, actions, forms, route, go, render, setGuard, refreshCounters, formObj, isStaff, sheet, menuSheet, confirmBox, empty } from './core.js';
-import './feed.js'; import './game.js'; import './profile.js'; import './compose.js'; import './inbox.js'; import './store.js'; import './rutinas.js'; import './admin.js';
+import { syncPush } from './push.js';
+import { net, updateSync, flushQueue, warmCache, clearOfflineData } from './core.js';
+import './pagos.js'; import './feed.js'; import './game.js'; import './profile.js'; import './compose.js'; import './inbox.js'; import './store.js'; import './ejercicios.js'; import './encuestas.js'; import './rutinas.js'; import './admin.js'; import './legal.js';
 
 const PUBLIC = ['/login', '/registro', '/olvide', '/pendiente'];
 const isPublic = (h) => PUBLIC.includes(h) || /^\/reset\//.test(h);
 
 // ------------------------------------------------------------- guard de rutas
 setGuard((hash) => {
+  if (hash.startsWith('/legal/')) return null;
   if (!state.user) return isPublic(hash) && hash !== '/pendiente' ? null : '#/login';
   if (state.user.status === 'pending') return hash === '/pendiente' ? null : '#/pendiente';
   if (isPublic(hash) && !/^\/reset\//.test(hash)) return '#/';
@@ -27,7 +30,7 @@ function buildNav() {
   $('#tabbar').innerHTML = NAV.map(([href, icon, label]) => href === 'compose'
     ? `<button class="tab-item tab-compose" data-act="compose" aria-label="Publicar"><span>${ico('plus', 26)}</span></button>`
     : `<a class="tab-item" href="#${href}" data-nav="${href}">${icon === 'user' ? `<span class="tab-av">${avatar(me, 26)}</span>` : ico(icon, 26)}<small>${label}</small></a>`).join('');
-  const side = [['/', 'home', 'Inicio'], ['/noticias', 'megaphone', 'Noticias'], ['/rutinas', 'dumbbell', 'Rutinas'], ['/tienda', 'bag', 'Tienda'], ['/ranking', 'rank', 'Ranking'], ['/retos', 'bolt', 'Retos'], ['/mensajes', 'send', 'Mensajes', 'messages'], ['/notificaciones', 'bell', 'Notificaciones', 'notifications'], ['/buscar', 'search', 'Buscar']];
+  const side = [['/', 'home', 'Inicio'], ['/noticias', 'megaphone', 'Noticias'], ['/encuestas', 'chart', 'Encuestas'], ['/rutinas', 'dumbbell', 'Rutinas'], ['/ejercicios', 'dumbbell', 'Ejercicios'], ['/tienda', 'bag', 'Tienda'], ['/ranking', 'rank', 'Ranking'], ['/retos', 'bolt', 'Retos'], ['/mensajes', 'send', 'Mensajes', 'messages'], ['/notificaciones', 'bell', 'Notificaciones', 'notifications'], ['/buscar', 'search', 'Buscar']];
   $('#sidebar').innerHTML = `<a href="#/" class="logo lg" aria-label="RADICAL CLUB"><img class="lk-h" src="/img/logo-h.svg" alt="RADICAL CLUB"><img class="lk-m" src="/img/logo-mark.svg" alt=""></a>
     <nav>${side.map(([h, i, l, b]) => `<a class="side-item" href="#${h}" data-nav="${h}">${ico(i, 24)}<span>${l}</span>${b ? `<em class="dot" data-badge="${b}"></em>` : ''}</a>`).join('')}
       <button class="side-item" data-act="compose">${ico('plus', 24)}<span>Publicar</span></button>
@@ -60,7 +63,7 @@ window.addEventListener('counters', paintBadges);
 window.addEventListener('route', () => {
   markActive();
   const name = document.body.dataset.route;
-  document.body.classList.toggle('auth-mode', ['login', 'register', 'forgot', 'reset', 'pending'].includes(name));
+  document.body.classList.toggle('auth-mode', ['login', 'register', 'forgot', 'reset', 'pending'].includes(name) || (name === 'legal' && !state.user));
   fillRight();
   window.scrollTo(0, 0);
 });
@@ -78,7 +81,7 @@ actions.moreMenu = () => menuSheet([
   { label: 'Instalar la app', icon: 'download', run: installHelp },
   { label: 'Cerrar sesión', icon: 'logout', danger: true, run: logout },
 ]);
-export async function logout() { try { await api('auth/logout', { method: 'POST' }); } catch {} state.user = null; state.extras = null; location.hash = '#/login'; document.body.classList.add('auth-mode'); }
+export async function logout() { try { await api('auth/logout', { method: 'POST' }); } catch {} try { await caches.delete('radical-media'); } catch {} state.user = null; state.extras = null; clearOfflineData(); location.hash = '#/login'; document.body.classList.add('auth-mode'); }
 actions.logout = logout;
 
 // ------------------------------------------------------------- instalación PWA
@@ -94,7 +97,7 @@ export function installHelp() {
 // ------------------------------------------------------------- pantallas de acceso
 const authShell = (inner, extra = '') => `<div class="auth"><div class="auth-glow"></div><div class="auth-card">
   <div class="auth-logo"><img src="/img/logo-stack.svg" alt="RADICAL CLUB"></div><p class="auth-tag">${extra || 'La comunidad privada de tu gimnasio'}</p>${inner}</div>
-  <p class="auth-foot">Si no duele, no es radical.</p></div>`;
+  <p class="auth-foot">Si no duele, no es radical.<br><a href="#/legal/privacidad">Privacidad</a> · <a href="#/legal/terminos">Términos</a><br><span class="made">Desarrollado por A.T.</span></p></div>`;
 
 route('/login', async (el) => {
   const demo = state.config.demo;
@@ -116,9 +119,10 @@ route('/registro', async (el) => {
     <div class="grid2"><label>Usuario<input name="username" autocapitalize="none" required pattern="[a-zA-Z0-9_.]{3,20}" placeholder="tu_usuario"></label>
     <label>Género<select name="gender"><option value="">Prefiero no decir</option><option value="M">Hombre</option><option value="F">Mujer</option></select></label></div>
     <label>Correo<input name="email" type="email" autocomplete="email" required></label>
-    <label>Contraseña (mín. 8)<input name="password" type="password" autocomplete="new-password" minlength="8" required></label>
+    <label>Contraseña (mín. 8)<input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
     ${inv ? '<label>Código de invitación del gimnasio<input name="invite" required></label>' : ''}
     ${state.config.firstRun ? '<p class="note">🔥 Eres la primera persona en registrarse: tu cuenta será la del <b>dueño</b> y tendrás acceso total al panel de administración.</p>' : '<p class="muted sm">Tu cuenta será revisada por la administración del gimnasio antes de darte acceso completo.</p>'}
+    <label class="check"><input type="checkbox" name="terms" required> <span>Acepto los <a class="link" href="#/legal/terminos" target="_blank">términos</a> y la <a class="link" href="#/legal/privacidad" target="_blank">política de privacidad</a></span></label>
     <button class="btn block lg" type="submit">${state.config.firstRun ? 'Crear cuenta de dueño' : 'Solicitar acceso'}</button></form>
     <div class="auth-alt">¿Ya tienes cuenta? <a href="#/login" class="link">Inicia sesión</a></div>`, 'Únete a la comunidad');
 }, { name: 'register', skeleton: false });
@@ -151,21 +155,27 @@ actions.recheck = async () => { const r = await api('auth/me'); state.user = r.u
 async function afterAuth(user) {
   state.user = user; state.extras = null;
   if (user.status === 'active') { const me = await api('auth/me'); state.user = me.user; state.counters = me.counters; }
-  buildNav(); location.hash = user.status === 'pending' ? '#/pendiente' : '#/'; render();
+  buildNav(); syncPush(); setTimeout(warmCache, 4000); location.hash = user.status === 'pending' ? '#/pendiente' : '#/'; render();
 }
 
 // ------------------------------------------------------------- arranque
 async function boot() {
   try { state.config = await api('config'); } catch { state.config = {}; }
   try { const me = await api('auth/me'); state.user = me.user; state.counters = me.counters; } catch { state.user = null; }
-  buildNav();
+  buildNav(); syncPush();
   if (!location.hash || location.hash === '#') location.hash = state.user ? (state.user.status === 'pending' ? '#/pendiente' : '#/') : '#/login';
   await render();
   const sp = $('#splash'); sp?.classList.add('out'); setTimeout(() => sp?.remove(), 450);
-  setInterval(() => { if (state.user?.status === 'active' && !document.hidden) refreshCounters(); }, 30000);
+  updateSync(); if (state.user?.status === 'active') { flushQueue(); setTimeout(warmCache, 4000); }
+  setInterval(() => { if (state.user?.status === 'active' && !document.hidden) { refreshCounters(); if (net.pending) flushQueue(); } }, 30000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && state.user?.status === 'active') refreshCounters(); });
 }
-window.addEventListener('online', () => $('#offline').classList.remove('show'));
-window.addEventListener('offline', () => $('#offline').classList.add('show'));
+window.addEventListener('online', () => { net.stale = false; updateSync(); flushQueue(); warmCache(); });
+window.addEventListener('offline', () => updateSync());
+// monitor de errores: avisa al servidor de los fallos de la app (máx. 5 distintos por visita)
+{ const seen = new Set(); const rep = (message, stack, level) => { try { const k = String(message).slice(0, 120); if (seen.size >= 5 || seen.has(k) || !state.user) return; seen.add(k); fetch('/api/client-error', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message: String(message), stack: String(stack || ''), page: location.hash, level }) }).catch(() => {}); } catch {} };
+  window.addEventListener('error', (e) => { if (!e.message || /ResizeObserver/.test(e.message)) return; const noise = e.message === 'Script error.' && !e.filename && !e.lineno; rep(noise ? 'Script error. (probable ruido del navegador, sin archivo ni línea)' : e.message, (e.error && e.error.stack) || `${e.filename || '(sin archivo)'}:${e.lineno || 0}:${e.colno || 0} · ${location.hash} · ${document.visibilityState}${navigator.standalone ? ' · app instalada' : ''}`, noise ? 'warn' : undefined); });
+  window.__report = rep;
+  window.addEventListener('unhandledrejection', (e) => rep('Promesa rechazada: ' + (e.reason && e.reason.message || e.reason), e.reason && e.reason.stack)); }
 if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
 boot();

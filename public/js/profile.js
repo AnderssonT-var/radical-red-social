@@ -24,11 +24,12 @@ async function showProfile(el, id) {
       <div class="ph-stats"><button data-act="noop"><b>${num(p.posts)}</b><small>publicaciones</small></button>
         <button data-act="people" data-which="followers"><b id="n-followers">${num(p.followers)}</b><small>seguidores</small></button>
         <button data-act="people" data-which="following"><b>${num(p.following)}</b><small>seguidos</small></button></div></div>
-    <div class="ph-info"><div class="ph-name"><b>${esc(p.name)}</b>${roleTag(p.role)}${p.status === 'pending' ? chip('Pendiente', 'amber sm') : p.status === 'blocked' ? chip('Bloqueado', 'red sm') : ''}</div>
+    <div class="ph-info"><div class="ph-name"><b>${esc(p.name)}</b>${roleTag(p.role, p.creator)}${p.status === 'pending' ? chip('Pendiente', 'amber sm') : p.status === 'blocked' ? chip('Bloqueado', 'red sm') : ''}</div>
       ${p.bio ? `<p class="ph-bio">${linkify(p.bio)}</p>` : ''}
       <div class="info-chips">${info.map(([i, t]) => `<span class="info">${ico(i, 13)} ${esc(t)}</span>`).join('')}</div></div>
     <div class="ph-btns">${me ? `<button class="btn grow ghost" data-act="editProfile">Editar perfil</button><button class="btn grow ghost" data-act="shareMe">Compartir perfil</button>`
       : `<button class="btn grow ${p.isFollowing ? 'ghost' : ''}" data-act="followMain" data-id="${p.id}">${p.isFollowing ? 'Siguiendo' : 'Seguir'}</button><a class="btn grow ghost" href="#/mensajes/${p.id}">Mensaje</a>`}</div>
+    ${me ? `<a class="btn block rt-profile" href="#/mi-rutina">${ico('dumbbell', 18)} Mi rutina</a>` : (isStaff() || state.user.role === 'coach') && p.status === 'active' ? `<a class="btn block ghost rt-profile" href="#/mi-rutina/${p.id}">${ico('dumbbell', 18)} Rutina de ${esc(p.name.split(' ')[0])}</a>` : ''}
     <div class="stat-row">
       <div class="stat">${ico('flame', 20)}<b>${st.current}</b><small>${st.current === 1 ? 'semana' : 'semanas'} de racha</small></div>
       <div class="stat">${ico('star', 20)}<b>${num(p.season_points)}</b><small>puntos RADICAL</small></div>
@@ -133,11 +134,11 @@ actions.people = async (el) => {
 actions.profileMenu = () => {
   const items = [];
   if (isMe()) {
-    items.push({ label: 'Editar perfil', icon: 'edit', run: () => actions.editProfile() }, { label: 'Guardados', icon: 'bookmark', run: () => go('#/guardados') }, { label: 'Temporadas y campeones', icon: 'trophy', run: () => go('#/temporadas') },
+    items.push({ label: 'Editar perfil', icon: 'edit', run: () => actions.editProfile() }, { label: 'Mi rutina', icon: 'dumbbell', run: () => go('#/mi-rutina') }, ...(state.user.role === 'user' ? [{ label: 'Mi membresía', icon: 'wallet', run: () => go('#/membresia') }] : []), { label: 'Biblioteca de ejercicios', icon: 'dumbbell', run: () => go('#/ejercicios') }, { label: 'Encuestas', icon: 'chart', run: () => go('#/encuestas') }, { label: 'Guardados', icon: 'bookmark', run: () => go('#/guardados') }, { label: 'Temporadas y campeones', icon: 'trophy', run: () => go('#/temporadas') },
       { label: 'Cambiar contraseña', icon: 'lock', run: changePassword });
     if (isStaff()) items.push({ label: 'Panel de administración', icon: 'shield', run: () => go('#/admin') });
     else if (state.user.role === 'coach') items.push({ label: 'Validar PRs de mis alumnos', icon: 'shield', run: () => go('#/admin/prs') });
-    items.push({ label: 'Instalar la app', icon: 'download', run: () => import('./main.js').then((m) => m.installHelp()) }, { label: 'Cerrar sesión', icon: 'logout', danger: true, run: () => actions.logout() });
+    items.push({ label: 'Instalar la app', icon: 'download', run: () => import('./main.js').then((m) => m.installHelp()) }, { label: 'Privacidad y términos', icon: 'lock', run: () => go('#/legal/privacidad') }, { label: 'Cerrar sesión', icon: 'logout', danger: true, run: () => actions.logout() });
   } else {
     items.push({ label: 'Compartir perfil', icon: 'send', run: () => shareSheet('profile', P.id) }, { label: 'Copiar enlace', icon: 'link', run: () => { navigator.clipboard?.writeText(`${location.origin}/#/u/${P.id}`); toast('Enlace copiado'); } },
       { label: 'Reportar perfil', icon: 'flag', danger: true, run: async () => { const reason = prompt('¿Por qué reportas este perfil?'); if (reason) { await api('reports', { method: 'POST', body: { type: 'user', id: P.id, reason } }); toast('Reporte enviado'); } } });

@@ -76,7 +76,7 @@ const drawTags = (root) => { $('#tag-list', root).innerHTML = tagged.map((t) => 
 forms.newPost = async (f) => {
   const fd = new FormData(f); await prepare(fd, 'media'); fd.set('tags', tagged.map((t) => t.id).join(','));
   if (!fd.get('text').trim() && !fd.get('media')) throw new Error('Escribe algo o adjunta una foto o video');
-  await postForm('posts', fd); closeAll(); toast('¡Publicado!', 'ok'); go('#/'); render();
+  const r = await postForm('posts', fd); closeAll(); toast(r.queued ? '📴 Guardada en tu teléfono; se publicará sola al volver el internet' : '¡Publicado!', 'ok'); go('#/'); render();
 };
 
 // ---------------------------------------------------------------- historia
@@ -105,7 +105,7 @@ async function prForm() {
 }
 forms.newPr = async (f) => {
   const fd = new FormData(f); if (!fd.get('video')?.size) fd.delete('video');
-  await postForm('prs', fd); closeAll(); toast('PR enviado: pendiente de validación', 'ok'); render();
+  const r = await postForm('prs', fd); closeAll(); toast(r.queued ? '📴 PR guardado en tu teléfono; se enviará solo al volver el internet' : 'PR enviado: pendiente de validación', 'ok'); render();
 };
 
 // ---------------------------------------------------------------- entrenamiento
@@ -130,7 +130,7 @@ forms.newWorkout = async (f) => {
   const sets = $$('#sets .set-row').map((r) => ({ exercise: $('[name=ex]', r).value, sets: +$('[name=sets]', r).value, reps: +$('[name=reps]', r).value, weight: +$('[name=kg]', r).value || 0 })).filter((s) => s.exercise.trim());
   const r = await api('workouts', { method: 'POST', body: { title: f.title.value, date: f.date.value, notes: f.notes.value, publish: f.publish.checked, sets } });
   if (pendingRoutine) { try { await api(`routines/${pendingRoutine}/advance`, { method: 'POST' }); } catch {} pendingRoutine = null; }
-  closeAll(); toast(r.points ? `Entrenamiento guardado · +${r.points} pts` : 'Entrenamiento guardado', 'ok'); render();
+  closeAll(); toast(r.queued ? '📴 Entrenamiento guardado en tu teléfono; se subirá solo al volver el internet' : r.points ? `Entrenamiento guardado · +${r.points} pts` : 'Entrenamiento guardado', 'ok'); render();
 };
 
 // ---------------------------------------------------------------- progreso
@@ -144,5 +144,5 @@ function progressForm() {
 }
 forms.newProgress = async (f) => {
   const fd = new FormData(f); await prepare(fd, 'photo'); if (!f.publish.checked) fd.delete('publish');
-  await postForm('progress', fd); closeAll(); toast('Progreso guardado', 'ok'); render();
+  const r = await postForm('progress', fd); closeAll(); toast(r.queued ? '📴 Progreso guardado en tu teléfono; se subirá solo al volver el internet' : 'Progreso guardado', 'ok'); render();
 };
