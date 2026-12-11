@@ -1,5 +1,5 @@
 // Service worker RADICAL: la app (shell) funciona al abrirse sin red; los datos siempre vienen del servidor.
-const VERSION = 'radical-v32';
+const VERSION = 'radical-v33';
 const SHELL = ['/', '/app', '/css/app.css', '/js/main.js', '/js/core.js', '/js/feed.js', '/js/game.js', '/js/profile.js', '/js/compose.js', '/js/inbox.js', '/js/admin.js', '/js/pagos.js', '/js/store.js', '/js/rutinas.js', '/js/encuestas.js', '/js/push.js', '/js/offline.js', '/js/legal.js', '/img/logo-mark.svg', '/img/logo-h.svg', '/img/logo-stack.svg',
   '/manifest.webmanifest', '/icons/icon-192.png', '/fonts/Inter-Medium.woff2', '/fonts/Inter-SemiBold.woff2', '/fonts/Inter-ExtraBold.woff2'];
 
@@ -12,7 +12,7 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   let req = e.request; const url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== location.origin) return;
-  if (url.pathname.startsWith('/api/')) return; // datos: nunca desde caché
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/descargas/')) return; // datos y descargas (APK): nunca desde caché
   if (url.pathname.startsWith('/uploads/')) { // fotos/videos: caché a medida que se ven (los videos con rango no se cachean)
     if (req.headers.get('range')) return;
     e.respondWith(caches.open('radical-media').then(async (c) => {
