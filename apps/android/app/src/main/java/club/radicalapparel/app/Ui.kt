@@ -324,7 +324,7 @@ fun GlassNav(tabs: List<Tab>, selected: String?, haze: HazeState, modifier: Modi
     val style = remember {
         HazeStyle(
             backgroundColor = C.Bg,
-            tint = HazeTint(Color.White.copy(alpha = 0.10f)),
+            tint = HazeTint(Color.Black.copy(alpha = 0.22f)),
             blurRadius = 26.dp,
             noiseFactor = 0.03f,
         )
@@ -334,7 +334,8 @@ fun GlassNav(tabs: List<Tab>, selected: String?, haze: HazeState, modifier: Modi
             .shadow(22.dp, shape, ambientColor = Color.Black.copy(.5f), spotColor = Color.Black.copy(.6f))
             .clip(shape)
             .hazeEffect(haze, style)
-            .background(Brush.verticalGradient(listOf(Color.White.copy(.15f), Color.White.copy(.04f))))
+            .background(Color.Black.copy(.24f))
+            .background(Brush.verticalGradient(listOf(Color.White.copy(.16f), Color.White.copy(.04f))))
             .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(.55f), Color.White.copy(.07f), Color.White.copy(.20f))), shape),
     ) {
         Box(Modifier.padding(horizontal = pad).height(h).width(itemW * tabs.size)) {
