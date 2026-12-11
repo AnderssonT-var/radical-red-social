@@ -380,6 +380,7 @@ fun HomeScreen(nav: NavController) {
 
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = NavPad) {
         item { stories.data?.let { st -> StoriesBar(st, { viewer = st to it }, { nav.navigate("crear") }) } }
+        item { PayBanner(nav) }
         polls.data?.i("pending")?.takeIf { it > 0 }?.let { n ->
             item {
                 Row(
@@ -586,6 +587,10 @@ fun PostCard(p: JSONObject, nav: NavController, detail: Boolean = false, onDelet
     var saved by remember(id) { mutableStateOf(p.b("saved")) }
     var menu by remember { mutableStateOf(false) }
     var picker by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    var caption by remember(id) { mutableStateOf(p.s("text")) }
+    var edited by remember(id) { mutableStateOf(p.b("edited")) }
+    var noCom by remember(id) { mutableStateOf(p.b("no_comments")) }
     val pop = remember { Animatable(0f) }
 
     fun react(key: String) {
@@ -634,6 +639,13 @@ fun PostCard(p: JSONObject, nav: NavController, detail: Boolean = false, onDelet
                         (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("enlace", "https://radicalapparel.club/#/post/$id"))
                         toast("Enlace copiado")
                     })
+                    if (!gym && a?.i("id") == Session.id) {
+                        DropdownMenuItem(text = { Text("Editar descripción") }, leadingIcon = { Ico("edit", 18.dp) }, onClick = { menu = false; editing = true })
+                        DropdownMenuItem(text = { Text(if (noCom) "Activar comentarios" else "Desactivar comentarios") }, leadingIcon = { Ico("comment", 18.dp) }, onClick = {
+                            menu = false
+                            scope.launch { try { Net.put("posts/$id", jsonOf("no_comments" to !noCom)); noCom = !noCom; toast(if (noCom) "Comentarios desactivados" else "Comentarios activados") } catch (e: ApiError) { toast(e.message ?: "", true) } }
+                        })
+                    }
                     if (!gym && (a?.i("id") == Session.id || Session.isStaff)) DropdownMenuItem(text = { Text("Eliminar publicación", color = C.Red) }, leadingIcon = { Ico("trash", 18.dp, C.Red) }, onClick = {
                         menu = false
                         scope.launch { try { Net.delete("posts/$id"); toast("Publicación eliminada"); onDeleted() } catch (e: ApiError) { toast(e.message ?: "", true) } }
@@ -692,19 +704,29 @@ fun PostCard(p: JSONObject, nav: NavController, detail: Boolean = false, onDelet
                 fontSize = 14.sp,
             )
         }
-        if (p.s("text").isNotBlank() && kind != "result") {
+        if (caption.isNotBlank() && kind != "result") {
             Text(
-                buildAnnotatedString { withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(a?.s("username") ?: "radical") }; append(" "); append(hashText2(p.s("text"))) },
+                buildAnnotatedString { withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(a?.s("username") ?: "radical") }; append(" "); append(hashText2(caption)); if (edited) withStyle(SpanStyle(color = C.Mut, fontSize = 12.sp)) { append("  · editado") } },
                 fontSize = 14.5.sp, lineHeight = 21.sp, modifier = Modifier.padding(horizontal = 14.dp).padding(top = 3.dp),
             )
         }
         val tags = p.a("tags").objs()
         if (tags.isNotEmpty()) Text(tags.joinToString(" ") { "@" + it.s("username") }, color = C.Orange2, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 14.dp).padding(top = 3.dp))
-        if (!detail) Text(
+        if (noCom) Text("Los comentarios están desactivados", color = C.Mut, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 14.dp).padding(top = 4.dp))
+        else if (!detail) Text(
             if (p.i("comments") > 0) "Ver los ${p.i("comments")} comentarios" else "Añade un comentario…",
             color = C.Mut, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 14.dp).padding(top = 4.dp).clickable { nav.navigate("post/$id") },
         )
         Text(ago(p.s("created_at")).uppercase(), color = C.Mut2, fontSize = 11.sp, letterSpacing = 0.04.em, modifier = Modifier.padding(horizontal = 14.dp).padding(top = 4.dp))
+    }
+    if (editing) {
+        var t by remember { mutableStateOf(caption) }
+        WebSheet("Editar descripción", { editing = false }) {
+            Field("", t, { t = it }, singleLine = false, minLines = 3)
+            Btn("Guardar", Modifier.fillMaxWidth(), size = "lg") {
+                scope.launch { try { Net.put("posts/$id", jsonOf("text" to t.trim())); caption = t.trim(); edited = true; editing = false; toast("Descripción actualizada") } catch (e: ApiError) { toast(e.message ?: "", true) } }
+            }
+        }
     }
 }
 private fun Modifier.matchParentSize3(): Modifier = this.then(Modifier.fillMaxSize())

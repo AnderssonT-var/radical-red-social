@@ -3,6 +3,9 @@ package club.radicalapparel.app
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -59,7 +62,7 @@ fun AdminScreen(nav: NavController) {
             transitionSpec = { (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)) + androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(220)) { it / 24 }) togetherWith androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)) },
         ) { t ->
             when (t) {
-                "resumen" -> AdminSummary()
+                "resumen" -> AdminSummary { payStartTab = it; tab = "pagos" }
                 "validar" -> AdminReview()
                 "usuarios" -> AdminUsers(nav)
                 "retos" -> AdminChallenges()
@@ -76,10 +79,25 @@ fun AdminScreen(nav: NavController) {
 }
 
 @Composable
-private fun AdminSummary() {
+private fun AdminSummary(openPay: (String) -> Unit) {
     val l = rememberLoader { Net.obj("admin/dashboard") }
+    val pay = rememberLoader { runCatching { Net.obj("pagos/admin/summary") }.getOrDefault(JSONObject()) }
     Load(l) { d ->
         LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            pay.data?.o("counts")?.let { c ->
+                val pend = pay.data?.i("pending") ?: 0
+                val alert = c.i("vencido") + c.i("por_vencer") + c.i("sin_pago") + pend
+                if (alert > 0) item {
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(C.Amber.copy(.12f)).border(1.dp, C.Amber.copy(.5f), RoundedCornerShape(16.dp))
+                            .clickable { openPay(if (pend > 0) "revisar" else "miembros") }.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text("💳 Cobros que necesitan atención", fontWeight = FontWeight.ExtraBold)
+                        Text(buildList { if (c.i("vencido") > 0) add("${c.i("vencido")} vencidos"); if (c.i("por_vencer") > 0) add("${c.i("por_vencer")} por vencer"); if (c.i("sin_pago") > 0) add("${c.i("sin_pago")} sin pago"); if (pend > 0) add("$pend comprobantes por revisar") }.joinToString(" · "), color = C.Mut, fontSize = 13.5.sp)
+                    }
+                }
+            }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     InfoBox("Activos", "${d.i("active")}", Modifier.weight(1f)); InfoBox("Pendientes", "${d.i("pending")}", Modifier.weight(1f)); InfoBox("Bloqueados", "${d.i("blocked")}", Modifier.weight(1f))

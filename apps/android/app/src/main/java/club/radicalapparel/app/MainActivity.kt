@@ -141,7 +141,7 @@ val TABS = listOf(
     Tab("perfil", "Perfil", "user", "avatar"),
 )
 /** Como en la web: la barra superior y el menú se ven en todas partes menos en el chat y al crear. */
-fun chromeVisible(route: String?) = route != null && route != "chat/{id}" && route != "crear"
+fun chromeVisible(route: String?) = route != null && route != "chat/{id}" && route != "crear" && route != "post/{id}"
 
 @Composable
 fun Shell(start: String = "home") {

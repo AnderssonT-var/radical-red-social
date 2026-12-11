@@ -12,6 +12,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -76,6 +77,7 @@ private fun linkToRoute(link: String): String? {
         l.startsWith("/post/") -> "post/" + l.substringAfterLast('/')
         l.startsWith("/reto/") || l.startsWith("/challenge/") -> "reto/" + l.substringAfterLast('/')
         l.startsWith("/mensajes/") || l.startsWith("/chat/") -> "chat/" + l.substringAfterLast('/')
+        l.startsWith("/admin/pagos") -> { adminStartTab = "pagos"; "admin" }
         l.contains("pagos") || l.contains("membres") -> "membresia"
         l.contains("pedidos") -> "pedidos"
         l.contains("encuesta") -> "encuestas"
@@ -195,6 +197,7 @@ fun InboxScreen(nav: NavController) {
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun ChatScreen(id: Int, nav: NavController) {
     val scope = rememberCoroutineScope()
@@ -226,8 +229,9 @@ fun ChatScreen(id: Int, nav: NavController) {
                 item(key = "m${m.i("id")}") {
                     val mine = m.i("from_id") == Session.id
                     val shape = RoundedCornerShape(19.dp, 19.dp, if (mine) 6.dp else 19.dp, if (mine) 19.dp else 6.dp)
+                    var unsend by remember { mutableStateOf(false) }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
-                        Column(Modifier.widthIn(max = 300.dp).clip(shape).background(if (mine) C.Grad else Brush.linearGradient(listOf(C.Card2, C.Card2))).padding(start = 13.dp, end = 13.dp, top = 9.dp, bottom = 6.dp)) {
+                        Column(Modifier.widthIn(max = 300.dp).clip(shape).then(if (mine && m.s("kind") != "deleted") Modifier.combinedClickable(onClick = {}, onLongClick = { unsend = true }) else Modifier).background(if (mine) C.Grad else Brush.linearGradient(listOf(C.Card2, C.Card2))).padding(start = 13.dp, end = 13.dp, top = 9.dp, bottom = 6.dp)) {
                             val ref = m.o("ref"); val k = m.s("kind")
                             when {
                                 k == "order" && ref != null -> Text("🛍️ ${ref.s("product")} · talla ${ref.s("size")} · x${ref.i("qty")}", fontWeight = FontWeight.Bold, fontSize = 14.sp)
@@ -235,7 +239,14 @@ fun ChatScreen(id: Int, nav: NavController) {
                                 k == "challenge" && ref != null -> Text("⚡ Reto: ${ref.s("title")}", fontSize = 14.sp, modifier = Modifier.clickable { nav.navigate("reto/${ref.i("id")}") })
                                 k == "profile" && ref != null -> Text("👤 ${ref.s("name")} · @${ref.s("username")}", fontSize = 14.sp, modifier = Modifier.clickable { nav.navigate("user/${ref.i("id")}") })
                                 k == "story_reply" -> { Text("Respondió a una historia" + (ref?.s("caption")?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""), color = Color.White.copy(.75f), fontSize = 12.sp); if (m.s("text").isNotBlank()) Text(m.s("text"), fontSize = 15.sp) }
+                                k == "deleted" -> Text("Mensaje eliminado", color = Color.White.copy(.6f), fontSize = 14.sp, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
                                 else -> Text(m.s("text"), fontSize = 15.sp, lineHeight = 21.sp)
+                            }
+                            if (unsend) androidx.compose.material3.DropdownMenu(true, { unsend = false }, containerColor = C.Card2) {
+                                androidx.compose.material3.DropdownMenuItem(text = { Text("Deshacer envío", color = C.Red) }, leadingIcon = { Ico("trash", 18.dp, C.Red) }, onClick = {
+                                    unsend = false
+                                    scope.launch { try { Net.delete("messages/$id/${m.i("id")}"); load() } catch (e: ApiError) { toast(e.message ?: "", true) } }
+                                })
                             }
                             Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(hhmm(m.s("created_at")), fontSize = 10.5.sp, color = Color.White.copy(.7f))
@@ -485,72 +496,6 @@ fun PollsScreen(nav: NavController) {
                     }
                 }
                 if (d.a("items").length() == 0) item { Box(Modifier.fillMaxWidth().padding(horizontal = PadX)) { WebEmpty("chart", "Aún no hay encuestas", "Aquí aparecerán las votaciones del gimnasio") } }
-            }
-        }
-    }
-}
-
-// ------------------------------------------------------------------ membresía y pagos
-@Composable
-fun MembershipScreen(nav: NavController) {
-    val scope = rememberCoroutineScope()
-    val l = rememberLoader { Net.obj("pagos/me") }
-    var plan by remember { mutableStateOf(0) }
-    var method by remember { mutableStateOf("Transferencia") }
-    var ref by remember { mutableStateOf("") }
-    var proof by remember { mutableStateOf<Uri?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { proof = it }
-    Column(Modifier.fillMaxSize().imePadding()) {
-        ScreenHeader("Mi membresía", onBack = { nav.popBackStack() })
-        Load(l) { d ->
-            val st = d.o("status")
-            val cfg = d.o("config")
-            val plans = d.a("plans").objs()
-            if (plan == 0 && plans.isNotEmpty()) plan = st?.i("plan_id")?.takeIf { it > 0 } ?: plans.first().i("id")
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                val state = st?.s("state").orEmpty()
-                Card(Modifier.fillMaxWidth()) {
-                    Column {
-                        Text(
-                            when (state) { "al_dia" -> "✅ Membresía al día"; "por_vencer" -> "⏳ Por vencer"; "vencido" -> "⚠️ Vencida"; "pendiente" -> "🕓 Pago en revisión"; else -> if (st?.b("applies") == false) "Sin membresía que pagar" else "Sin pagos registrados" },
-                            fontWeight = FontWeight.Black, fontSize = 19.sp,
-                        )
-                        if (st?.s("until").orEmpty().isNotBlank()) Muted("Válida hasta ${dayLabel(st?.s("until"))}${st?.let { if (it.hasVal("left")) " · ${it.i("left")} días" else "" }.orEmpty()}", Modifier.padding(top = 4.dp), 14)
-                        if (st?.b("applies") == false) Muted("Tu cuenta (equipo del gimnasio) no requiere pago de membresía.", Modifier.padding(top = 4.dp), 14)
-                    }
-                }
-                if (st?.b("applies") != false) {
-                    Section("Enviar comprobante")
-                    cfg?.s("instructions")?.takeIf { it.isNotBlank() }?.let { Card(Modifier.fillMaxWidth()) { Muted(it, size = 14) } }
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(plans) { p -> Pill("${p.s("name")} · ${money(p.i("price_c"))}", selected = plan == p.i("id")) { plan = p.i("id") } } }
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(cfg?.a("methods")?.strs().orEmpty()) { m -> Pill(m, selected = method == m) { method = m } } }
-                    Field("Referencia (opcional)", ref, { ref = it })
-                    Ghost(if (proof == null) "Adjuntar foto del comprobante" else "✓ Comprobante adjunto") { pick.launch("image/*") }
-                    MorphButton("Enviar comprobante", loading = busy, enabled = proof != null) {
-                        busy = true
-                        scope.launch {
-                            try {
-                                Net.multipart("POST", "pagos/submit", mapOf("plan_id" to "$plan", "method" to method, "reference" to ref), "proof", proof)
-                                toast("Comprobante enviado. Lo revisaremos pronto."); proof = null; ref = ""; l.load()
-                            } catch (e: ApiError) { toast(e.message ?: "", true) }
-                            busy = false
-                        }
-                    }
-                }
-                val pays = d.a("payments").objs()
-                if (pays.isNotEmpty()) {
-                    Section("Historial")
-                    pays.forEach { p ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) { Text(p.s("plan_name"), fontWeight = FontWeight.ExtraBold); Muted(dayLabel(p.s("paid_on")), size = 12) }
-                            Text(money(p.i("amount_c")), fontWeight = FontWeight.Black)
-                            Spacer(Modifier.width(10.dp))
-                            val s = p.s("status")
-                            Tag(when (s) { "approved" -> "Aprobado"; "rejected" -> "Rechazado"; "pending" -> "En revisión"; else -> s }, when (s) { "approved" -> C.Green; "rejected" -> C.Red; else -> C.Amber })
-                        }
-                    }
-                }
             }
         }
     }

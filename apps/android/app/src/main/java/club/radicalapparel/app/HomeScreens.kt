@@ -147,6 +147,7 @@ fun PostScreen(id: Int, nav: NavController) {
     val comments = rememberLoader(id) { Net.arr("posts/$id/comments").objs() }
     var text by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var replyTo by remember { mutableStateOf<JSONObject?>(null) }
     Column(Modifier.fillMaxSize().imePadding()) {
         ScreenHeader("Publicación", onBack = { nav.popBackStack() })
         LazyColumn(Modifier.weight(1f)) {
@@ -155,23 +156,41 @@ fun PostScreen(id: Int, nav: NavController) {
                 item { Section("Comentarios (${cs.size})") }
                 items(cs.size) { i ->
                     val c = cs[i]
-                    Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        Av(c.s("avatar"), c.s("name"), 36.dp, modifier = Modifier.clickable { nav.navigate("user/${c.i("user_id")}") })
+                    val reply = c.i("parent_id") > 0
+                    val cid = c.i("id")
+                    var liked by remember(cid, c.b("liked")) { mutableStateOf(c.b("liked")) }
+                    var likes by remember(cid, c.i("likes")) { mutableStateOf(c.i("likes")) }
+                    val mine = c.i("user_id") == Session.id
+                    val owner = post.data?.o("author")?.i("id") == Session.id
+                    Row(Modifier.padding(start = if (reply) 58.dp else 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)) {
+                        Av(c.s("avatar"), c.s("name"), if (reply) 28.dp else 36.dp, modifier = Modifier.clickable { nav.navigate("user/${c.i("user_id")}") })
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
+                            if (c.i("pinned") > 0) Text("📌 Fijado", color = C.Mut, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                             Row { Text(c.s("name"), fontWeight = FontWeight.ExtraBold, fontSize = 14.sp); Muted("  ${ago(c.s("created_at"))}", size = 12) }
                             Text(hashText(c.s("text")), fontSize = 14.sp, lineHeight = 20.sp)
+                            Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                if (likes > 0) Text("$likes me gusta", color = C.Mut, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                if (!reply) Text("Responder", color = C.Mut, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { replyTo = c })
+                                if (owner && !reply) Text(if (c.i("pinned") > 0) "Soltar" else "Fijar", color = C.Mut, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable {
+                                    scope.launch { runCatching { Net.post("comments/$cid/pin") }; comments.load() }
+                                })
+                                if (mine || Session.isStaff) Text("Eliminar", color = C.Mut, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable {
+                                    scope.launch { runCatching { Net.delete("comments/$cid") }; comments.load() }
+                                })
+                            }
                         }
-                        if (c.i("user_id") == Session.id || Session.isStaff) {
-                            Icon(Icons.Rounded.Close, null, tint = C.Mut2, modifier = Modifier.size(30.dp).clip(CircleShape).clickable {
-                                scope.launch { runCatching { Net.delete("comments/${c.i("id")}") }; comments.load() }
-                            }.padding(6.dp))
-                        }
+                        Ico("heart", 18.dp, if (liked) C.Red else C.Mut, fill = if (liked) C.Red else null, modifier = Modifier.padding(start = 8.dp, top = 6.dp).clickable {
+                            val prev = liked; liked = !liked; likes += if (liked) 1 else -1
+                            scope.launch { try { val r = Net.post("comments/$cid/like"); liked = r.b("liked"); likes = r.i("likes") } catch (_: Exception) { liked = prev; likes += if (prev) 1 else -1 } }
+                        })
                     }
                 }
                 if (cs.isEmpty()) item { Empty("Sé el primero en comentar.") }
             }
         }
+        if (post.data?.b("no_comments") == true) { Text("Los comentarios están desactivados en esta publicación", color = C.Mut, fontSize = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(16.dp).navigationBarsPadding()); return@Column }
+        replyTo?.let { r -> Row(Modifier.fillMaxWidth().background(C.Card2).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Text("Respondiendo a ${r.s("name")}", color = C.Mut, fontSize = 13.sp, modifier = Modifier.weight(1f)); Text("Cancelar", color = C.Orange2, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.clickable { replyTo = null }) } }
         Row(Modifier.padding(12.dp).navigationBarsPadding(), verticalAlignment = Alignment.CenterVertically) {
             Field("", text, { text = it }, Modifier.weight(1f), placeholder = "Escribe un comentario…", ime = ImeAction.Send, onDone = {})
             Spacer(Modifier.width(8.dp))
@@ -179,7 +198,7 @@ fun PostScreen(id: Int, nav: NavController) {
                 Modifier.size(50.dp).clip(CircleShape).background(if (text.isBlank()) C.Card2 else C.Orange).clickable(enabled = text.isNotBlank() && !busy) {
                     busy = true
                     scope.launch {
-                        try { Net.post("posts/$id/comments", jsonOf("text" to text.trim())); text = ""; comments.load() } catch (e: ApiError) { toast(e.message ?: "", true) }
+                        try { Net.post("posts/$id/comments", if (replyTo != null) jsonOf("text" to text.trim(), "parent_id" to (replyTo!!.i("parent_id").takeIf { it > 0 } ?: replyTo!!.i("id"))) else jsonOf("text" to text.trim())); text = ""; replyTo = null; comments.load() } catch (e: ApiError) { toast(e.message ?: "", true) }
                         busy = false
                     }
                 },

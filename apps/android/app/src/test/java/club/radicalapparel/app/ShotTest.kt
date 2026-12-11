@@ -44,7 +44,7 @@ class ShotTest {
         WebIcons.init(ApplicationProvider.getApplicationContext())
         val only = System.getenv("SHOTS")?.split(",")?.filter { it.isNotBlank() }
         coil.Coil.setImageLoader(coil.ImageLoader.Builder(ApplicationProvider.getApplicationContext<android.content.Context>()).okHttpClient(Net.okClient()).crossfade(false).build())
-        runBlocking { val j = Net.post("auth/login", jsonOf("email" to "andersson@radical.test", "password" to "radical123")); Session.user = j.o("user"); Session.refresh() }
+        runBlocking { val j = Net.post("auth/login", jsonOf("email" to (System.getenv("SHOT_USER") ?: "andersson") + "@radical.test", "password" to "radical123")); Session.user = j.o("user"); Session.refresh() }
         var dest by androidx.compose.runtime.mutableStateOf("login")
         rule.setContent {
             RadicalTheme {
@@ -57,10 +57,13 @@ class ShotTest {
             }
         }
         waitNet(600); Session.user = null; snap("00-login"); waitNet(100)
-        runBlocking { val j = Net.post("auth/login", jsonOf("email" to "andersson@radical.test", "password" to "radical123")); Session.user = j.o("user") }
+        runBlocking { val j = Net.post("auth/login", jsonOf("email" to (System.getenv("SHOT_USER") ?: "andersson") + "@radical.test", "password" to "radical123")); Session.user = j.o("user") }
         for (d in listOf("home", "ranking", "retos", "ejercicios", "perfil", "mas", "ejercicio/3", "rutina/4", "reto/1", "post/2", "user/3", "notifs", "inbox", "chat/6", "tienda", "producto/6", "pedidos", "encuestas", "membresia", "ajustes", "editar", "crear", "buscar", "guardados", "progreso/1", "prs/1", "insignias", "noticias", "entrenos", "rutinas")) {
             if (only != null && d !in only) continue
             dest = d; waitNet(2200); snap("01-" + d.replace('/', '_'))
+        }
+        if (only != null && "paytabs" in only) for (t in listOf("resumen", "revisar", "miembros", "pagos", "planes")) {
+            payStartTab = t; adminStartTab = "pagos"; dest = "home"; waitNet(150); dest = "admin"; waitNet(2200); snap("03-pay_$t")
         }
         if (only == null || "admin" in only) for (t in listOf("resumen", "validar", "usuarios", "retos", "temporadas", "puntos", "anuncios", "tienda", "pagos", "insignias", "reportes")) {
             adminStartTab = t; dest = "home"; waitNet(150); dest = "admin"; waitNet(2200); snap("02-admin_$t")
