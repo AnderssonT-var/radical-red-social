@@ -15,6 +15,17 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,6 +53,7 @@ import kotlinx.coroutines.launch
 
 private enum class Mode { Login, Register, Forgot }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AuthFlow() {
     // cuenta creada pero aún sin aprobar
@@ -90,64 +102,144 @@ fun AuthFlow() {
         info = "Si el correo existe, te enviamos un enlace para crear una clave nueva."
     }
 
-    Column(
-        Modifier.fillMaxSize().background(C.Bg).imePadding().verticalScroll(rememberScrollState()),
+    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+    val demo = config.data?.b("demo") == true
+    val firstRun = config.data?.b("firstRun") == true
+    AuthShell(
+        tag = when (mode) { Mode.Login -> "La comunidad privada de tu gimnasio"; Mode.Register -> "Únete a la comunidad"; Mode.Forgot -> "Recupera tu acceso" },
+        onLegal = { uri.openUri("https://radicalapparel.club/#/legal/$it") },
     ) {
-        CurvedHeader(height = if (mode == Mode.Register) 210.dp else 290.dp) {
-            Column(Modifier.statusBarsPadding().padding(horizontal = 28.dp, vertical = 26.dp)) {
-                Text("RADICAL", color = Color.White, fontWeight = FontWeight.Black, fontSize = 34.sp, letterSpacing = 7.sp)
-                Text("CLUB", color = Color.White.copy(.85f), fontWeight = FontWeight.Bold, fontSize = 14.sp, letterSpacing = 13.sp)
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    when (mode) { Mode.Login -> "Bienvenido de vuelta.\nEntra para seguir sumando."; Mode.Register -> "Únete al equipo."; Mode.Forgot -> "Recupera tu acceso." },
-                    color = Color.White.copy(.92f), fontSize = 15.sp, lineHeight = 21.sp,
-                )
+        when (mode) {
+            Mode.Login -> {
+                Field("Correo o usuario", email, { email = it }, keyboard = KeyboardType.Email)
+                Field("Contraseña", pass, { pass = it }, password = true, ime = ImeAction.Go, onDone = { login() })
+                Btn("Entrar", Modifier.fillMaxWidth(), size = "lg", loading = busy, enabled = email.isNotBlank() && pass.isNotBlank()) { login() }
+                Text("¿Olvidaste tu contraseña?", color = C.Orange2, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.align(Alignment.CenterHorizontally).clickable { mode = Mode.Forgot; info = null })
+                AltLine("¿Aún no tienes cuenta? ", "Solicita tu acceso") { mode = Mode.Register; info = null }
+                if (demo) Column(
+                    Modifier.fillMaxWidth().dashedBorder().padding(12.dp),
+                ) {
+                    Text("MODO DEMO · contraseña radical123", color = C.Mut, fontSize = 12.5.sp, letterSpacing = 1.sp)
+                    Spacer(Modifier.height(8.dp))
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("andersson" to "Dueño", "maria" to "Admin", "gabriel" to "Coach", "diego" to "Miembro").forEach { (u, r) ->
+                            Pill("$r · $u") { email = "$u@radical.test"; pass = "radical123"; login() }
+                        }
+                    }
+                }
+            }
+            Mode.Register -> {
+                Field("Nombre completo", name, { name = it })
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Field("Usuario", user, { user = it.lowercase() }, Modifier.weight(1f), placeholder = "tu_usuario")
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Género", color = C.Mut, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 3.dp)) {
+                            Pill("H", selected = gender == "M") { gender = if (gender == "M") "" else "M" }
+                            Pill("M", selected = gender == "F") { gender = if (gender == "F") "" else "F" }
+                        }
+                    }
+                }
+                Field("Correo", email, { email = it }, keyboard = KeyboardType.Email)
+                Field("Contraseña (mín. 8)", pass, { pass = it }, password = true)
+                if (config.data?.b("invite") == true) Field("Código de invitación del gimnasio", invite, { invite = it })
+                if (firstRun) Note("🔥 Eres la primera persona en registrarse: tu cuenta será la del dueño y tendrás acceso total al panel de administración.")
+                else Text("Tu cuenta será revisada por la administración del gimnasio antes de darte acceso completo.", color = C.Mut, fontSize = 12.5.sp)
+                Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Checkbox(terms, { terms = it }, colors = CheckboxDefaults.colors(checkedColor = C.Orange, uncheckedColor = C.Mut2), modifier = Modifier.size(22.dp))
+                    Text("Acepto los términos y la política de privacidad", color = C.Mut, fontSize = 13.sp, lineHeight = 18.sp)
+                }
+                Btn(if (firstRun) "Crear cuenta de dueño" else "Solicitar acceso", Modifier.fillMaxWidth(), size = "lg", loading = busy,
+                    enabled = name.isNotBlank() && email.isNotBlank() && user.isNotBlank() && pass.length >= 8) { register() }
+                AltLine("¿Ya tienes cuenta? ", "Inicia sesión") { mode = Mode.Login; info = null }
+            }
+            Mode.Forgot -> {
+                Field("Correo de tu cuenta", email, { email = it }, keyboard = KeyboardType.Email, ime = ImeAction.Go, onDone = { forgot() })
+                Btn("Recuperar contraseña", Modifier.fillMaxWidth(), size = "lg", loading = busy, enabled = email.isNotBlank()) { forgot() }
+                info?.let { Note(it) }
+                AltLine("", "Volver a iniciar sesión") { mode = Mode.Login; info = null }
             }
         }
-        Column(Modifier.padding(horizontal = 24.dp).padding(top = 6.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text(
-                when (mode) { Mode.Login -> "Iniciar sesión"; Mode.Register -> "Crear cuenta"; Mode.Forgot -> "Olvidé mi clave" },
-                style = androidx.compose.material3.MaterialTheme.typography.headlineMedium,
-            )
-            when (mode) {
-                Mode.Login -> {
-                    Field("Correo o usuario", email, { email = it }, keyboard = KeyboardType.Email, placeholder = "tu@correo.com")
-                    Field("Contraseña", pass, { pass = it }, password = true, ime = ImeAction.Go, onDone = { login() })
-                    Text("¿Olvidaste tu contraseña?", color = C.Mut, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.align(Alignment.End).clickable { mode = Mode.Forgot; info = null })
-                    Spacer(Modifier.height(4.dp))
-                    MorphButton("Entrar", loading = busy, enabled = email.isNotBlank() && pass.isNotBlank()) { login() }
-                }
-                Mode.Register -> {
-                    Field("Nombre completo", name, { name = it })
-                    Field("Correo", email, { email = it }, keyboard = KeyboardType.Email)
-                    Field("Usuario", user, { user = it.lowercase() }, placeholder = "3 a 20 caracteres")
-                    Field("Contraseña (mín. 8)", pass, { pass = it }, password = true)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Pill("Hombre", selected = gender == "M") { gender = "M" }
-                        Pill("Mujer", selected = gender == "F") { gender = "F" }
-                    }
-                    if (config.data?.b("invite") == true) Field("Código de invitación", invite, { invite = it })
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(terms, { terms = it }, colors = CheckboxDefaults.colors(checkedColor = C.Orange, uncheckedColor = C.Mut2))
-                        Text("Acepto los términos y la política de privacidad", color = C.Mut, fontSize = 13.sp, lineHeight = 17.sp)
-                    }
-                    MorphButton("Crear cuenta", loading = busy, enabled = name.isNotBlank() && email.isNotBlank() && user.isNotBlank() && pass.length >= 8) { register() }
-                }
-                Mode.Forgot -> {
-                    Field("Correo", email, { email = it }, keyboard = KeyboardType.Email, ime = ImeAction.Go, onDone = { forgot() })
-                    info?.let { Text(it, color = C.Green, fontSize = 13.sp) }
-                    MorphButton("Enviar enlace", loading = busy, enabled = email.isNotBlank()) { forgot() }
-                }
-            }
-            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.Center) {
-                Text(if (mode == Mode.Login) "¿No tienes cuenta? " else "¿Ya tienes cuenta? ", color = C.Mut, fontSize = 14.sp)
-                Text(
-                    if (mode == Mode.Login) "Regístrate" else "Inicia sesión", color = C.Text, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp,
-                    modifier = Modifier.clickable { mode = if (mode == Mode.Login) Mode.Register else Mode.Login; info = null },
+    }
+}
+
+@Composable
+private fun Note(text: String) {
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.Card).border(1.dp, C.Line, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 12.dp)) {
+        Text(text, color = C.Mut, fontSize = 14.sp, lineHeight = 20.sp)
+    }
+}
+
+@Composable
+private fun AltLine(pre: String, link: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+        if (pre.isNotEmpty()) Text(pre, color = C.Mut, fontSize = 14.sp)
+        Text(link, color = C.Orange2, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable(onClick = onClick))
+    }
+}
+
+private fun Modifier.dashedBorder(): Modifier = this.drawBehind {
+    val r = 14.dp.toPx()
+    drawRoundRect(
+        C.Line2, cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r),
+        style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx(), pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))),
+    )
+}
+
+/** .auth de la web: fondo con resplandor naranja y rayas, tarjeta de vidrio con el logo apilado y el pie de página. */
+@Composable
+fun AuthShell(tag: String, onLegal: (String) -> Unit, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    Box(Modifier.fillMaxSize().background(C.Bg)) {
+        Box(
+            Modifier.fillMaxSize().drawBehind {
+                val w = size.width; val h = size.height
+                // .auth-glow: elipse naranja arriba
+                drawRect(
+                    Brush.radialGradient(listOf(Color(0x55FF5A1F), Color.Transparent), center = Offset(w / 2, 0f), radius = w * 0.95f),
+                    size = Size(w, h * 0.7f),
                 )
+                // rayas diagonales a 35°
+                val step = 30.dp.toPx(); val lw = 2.dp.toPx()
+                val ang = Math.toRadians(35.0 - 90.0)
+                val nx = Math.cos(ang).toFloat(); val ny = Math.sin(ang).toFloat()
+                val diag = kotlin.math.hypot(w, h)
+                var d = -diag
+                while (d < diag) {
+                    val cx = w / 2 + nx * d; val cy = h / 2 + ny * d
+                    val tx = -ny; val ty = nx
+                    drawLine(Color(0x05FFFFFF), Offset(cx - tx * diag, cy - ty * diag), Offset(cx + tx * diag, cy + ty * diag), lw)
+                    d += step
+                }
+            },
+        )
+        Column(
+            Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+        ) {
+            Column(
+                Modifier.widthIn(max = 410.dp).fillMaxWidth()
+                    .shadow(28.dp, RoundedCornerShape(26.dp), ambientColor = Color.Black, spotColor = Color.Black)
+                    .clip(RoundedCornerShape(26.dp)).background(Color(0xD1151519)).border(1.dp, C.Line2, RoundedCornerShape(26.dp))
+                    .padding(start = 24.dp, end = 24.dp, top = 30.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                androidx.compose.foundation.Image(
+                    androidx.compose.ui.res.painterResource(R.drawable.logo_stack), "RADICAL CLUB",
+                    Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp, bottom = 6.dp).width(190.dp),
+                    contentScale = androidx.compose.ui.layout.ContentScale.FillWidth,
+                )
+                Text(tag, color = C.Mut, fontSize = 15.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().offset(y = (-8).dp))
+                content()
             }
-            Text("Desarrollado por A.T.", color = C.Mut2, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+            Spacer(Modifier.height(22.dp))
+            Text("SI NO DUELE, NO ES RADICAL.", color = C.Mut2, fontSize = 12.sp, letterSpacing = 1.4.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            Row(horizontalArrangement = Arrangement.Center) {
+                Text("PRIVACIDAD", color = C.Mut, fontSize = 12.sp, letterSpacing = 1.4.sp, fontWeight = FontWeight.Bold, textDecoration = TextDecoration.Underline, modifier = Modifier.clickable { onLegal("privacidad") })
+                Text(" · ", color = C.Mut2, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text("TÉRMINOS", color = C.Mut, fontSize = 12.sp, letterSpacing = 1.4.sp, fontWeight = FontWeight.Bold, textDecoration = TextDecoration.Underline, modifier = Modifier.clickable { onLegal("terminos") })
+            }
+            Text("DESARROLLADO POR A.T.", color = C.Mut2, fontSize = 12.sp, letterSpacing = 1.4.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         }
     }
 }
@@ -156,18 +248,17 @@ fun AuthFlow() {
 @Composable
 fun PendingScreen() {
     val scope = rememberCoroutineScope()
-    Column(
-        Modifier.fillMaxSize().background(C.Bg).statusBarsPadding().navigationBarsPadding().padding(32.dp),
-        verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(Modifier.size(92.dp).clip(CircleShape).background(C.OrangeA), Alignment.Center) { Text("🕓", fontSize = 40.sp) }
-        Spacer(Modifier.height(22.dp))
-        Text("Tu cuenta está en revisión", style = androidx.compose.material3.MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(10.dp))
-        Text("El equipo de RADICAL aprobará tu acceso en breve. Te avisaremos cuando esté listo.", color = C.Mut, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(28.dp))
-        MorphButton("Ya me aprobaron, revisar") { scope.launch { runCatching { Session.refresh() } } }
-        Spacer(Modifier.height(12.dp))
-        Ghost("Cerrar sesión") { scope.launch { Session.logout() } }
+    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+    AuthShell("Casi listo", onLegal = { uri.openUri("https://radicalapparel.club/#/legal/$it") }) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Ico("clock", 44.dp, C.Orange)
+            Text("Cuenta en revisión", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp)
+            Text(
+                "Hola ${Session.user?.s("name").orEmpty().split(" ").firstOrNull().orEmpty()}, tu solicitud ya llegó a la administración de RADICAL. Te avisaremos apenas sea aprobada.",
+                color = C.Mut, textAlign = TextAlign.Center, fontSize = 15.sp, lineHeight = 21.sp,
+            )
+            Btn("Ya me aprobaron · actualizar", Modifier.fillMaxWidth()) { scope.launch { runCatching { Session.refresh() } } }
+            Btn("Cerrar sesión", Modifier.fillMaxWidth(), kind = "ghost") { scope.launch { Session.logout() } }
+        }
     }
 }

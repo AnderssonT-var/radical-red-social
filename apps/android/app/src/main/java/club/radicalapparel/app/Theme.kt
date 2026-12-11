@@ -13,6 +13,7 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.em
 
 object C {
     val Bg = Color(0xFF0B0B0D)
@@ -44,7 +45,7 @@ val Inter = FontFamily(
 )
 
 private fun t(size: Int, w: FontWeight, lh: Int = size + 6, ls: Double = 0.0) =
-    TextStyle(fontFamily = Inter, fontWeight = w, fontSize = size.sp, lineHeight = lh.sp, letterSpacing = ls.sp, color = C.Text)
+    TextStyle(fontFamily = Inter, fontWeight = w, fontSize = size.sp, lineHeight = (lh.toFloat() / size).em, letterSpacing = ls.sp, color = C.Text)
 
 private val RadicalType = Typography(
     displayLarge = t(40, FontWeight.ExtraBold, 44, -1.0),

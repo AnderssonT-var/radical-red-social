@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -59,6 +60,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -77,6 +79,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.em
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import dev.chrisbanes.haze.HazeState
@@ -111,6 +114,11 @@ class Loader<T>(private val scope: CoroutineScope, private val fetch: suspend ()
     }
 
     fun set(v: T) { data = v }
+
+    /** Recarga sin mostrar el indicador ni borrar lo que ya se ve (para actualizaciones en vivo). */
+    fun loadQuiet() {
+        scope.launch { try { data = fetch() } catch (_: Exception) { } }
+    }
 }
 
 @Composable
@@ -150,18 +158,23 @@ fun Img(url: String?, modifier: Modifier = Modifier, scale: ContentScale = Conte
     )
 }
 
+/** Avatar de la web (.av): imagen, o iniciales sobre degradado; el gimnasio es negro con borde naranja y "R". */
 @Composable
-fun Av(url: String?, name: String, size: Dp = 40.dp, ring: Boolean = false, modifier: Modifier = Modifier) {
-    val inner = if (ring) size - 6.dp else size
-    Box(
-        modifier.size(size).then(if (ring) Modifier.border(2.5.dp, C.Grad, CircleShape) else Modifier),
-        Alignment.Center,
-    ) {
-        if (media(url) != null) {
-            Img(url, Modifier.size(inner).clip(CircleShape))
+fun Av(url: String?, name: String, size: Dp = 40.dp, ring: Boolean = false, modifier: Modifier = Modifier, gym: Boolean = false) {
+    val shape = CircleShape
+    Box(modifier.size(size).clip(shape), Alignment.Center) {
+        if (gym) {
+            Box(Modifier.fillMaxSize().background(Color.Black).border(2.dp, C.Orange, shape), Alignment.Center) {
+                Text("R", color = C.Orange, fontWeight = FontWeight.Black, fontSize = (size.value * 0.5f).sp)
+            }
+        } else if (media(url) != null) {
+            Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFFFF7A2E), Color(0xFFB02A00))))) {
+                Img(url, Modifier.fillMaxSize())
+            }
         } else {
-            Box(Modifier.size(inner).clip(CircleShape).background(C.Card2), Alignment.Center) {
-                Text(name.trim().take(1).uppercase().ifEmpty { "R" }, fontWeight = FontWeight.ExtraBold, fontSize = (inner.value * 0.42f).sp, color = C.Orange)
+            val ini = name.trim().split(" ").filter { it.isNotEmpty() }.map { it.first() }.take(2).joinToString("").uppercase().ifEmpty { "?" }
+            Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFFFF7A2E), Color(0xFFB02A00)))), Alignment.Center) {
+                Text(ini, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = (size.value * 0.38f).sp, letterSpacing = (-0.02).em)
             }
         }
     }
@@ -172,8 +185,9 @@ fun Av(url: String?, name: String, size: Dp = 40.dp, ring: Boolean = false, modi
 fun Card(modifier: Modifier = Modifier, pad: Dp = 16.dp, onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
-    val sc by animateFloatAsState(if (pressed) 0.975f else 1f, spring(0.7f, 600f), label = "press")
-    val m = modifier.graphicsLayer { scaleX = sc; scaleY = sc }.clip(RoundedCornerShape(24.dp)).background(C.Card).border(1.dp, C.Line, RoundedCornerShape(24.dp))
+    val sc by animateFloatAsState(if (pressed && onClick != null) 0.97f else 1f, tween(160), label = "press")
+    val shape = RoundedCornerShape(18.dp)
+    val m = modifier.graphicsLayer { scaleX = sc; scaleY = sc }.clip(shape).background(C.Card).border(1.dp, C.Line, shape)
         .then(if (onClick != null) Modifier.clickable(interactionSource = src, indication = null, onClick = onClick) else Modifier)
     Box(m.padding(pad)) { content() }
 }
@@ -186,60 +200,90 @@ fun H(text: String, modifier: Modifier = Modifier) =
 fun Muted(text: String, modifier: Modifier = Modifier, size: Int = 13, maxLines: Int = Int.MAX_VALUE) =
     Text(text, color = C.Mut, fontSize = size.sp, lineHeight = (size + 5).sp, modifier = modifier, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
 
+/** Equivale a .chip-btn de la web. */
 @Composable
 fun Pill(text: String, modifier: Modifier = Modifier, filled: Boolean = false, selected: Boolean = false, onClick: () -> Unit) {
     val on = filled || selected
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
-    val sc by animateFloatAsState(if (pressed) 0.93f else 1f, spring(0.6f, 700f), label = "press")
-    val bgc by androidx.compose.animation.animateColorAsState(if (on) C.Orange else C.Card2, tween(180), label = "pillbg")
+    val sc by animateFloatAsState(if (pressed) 0.97f else 1f, tween(160), label = "press")
+    val bgc by animateColorAsState(if (on) C.Orange else C.Card2, tween(160), label = "pillbg")
     Box(
         modifier.graphicsLayer { scaleX = sc; scaleY = sc }.clip(CircleShape)
             .background(bgc)
-            .border(1.dp, if (on) C.Orange else C.Line2, CircleShape)
+            .border(1.dp, if (on) C.Orange else C.Line, CircleShape)
             .clickable(interactionSource = src, indication = null, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 9.dp),
+            .padding(horizontal = 15.dp, vertical = 8.dp),
         Alignment.Center,
-    ) { Text(text, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = if (on) Color.White else C.Text, maxLines = 1) }
+    ) { Text(text, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, color = if (on) Color.White else C.Text, maxLines = 1) }
 }
 
+/** Equivale a .chip de la web (etiqueta pequeña). */
 @Composable
-fun Tag(text: String, color: Color = C.Orange) {
-    Box(Modifier.clip(CircleShape).background(color.copy(alpha = .16f)).padding(horizontal = 10.dp, vertical = 4.dp)) {
-        Text(text, color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+fun Tag(text: String, color: Color = C.Orange, modifier: Modifier = Modifier, icon: String? = null) {
+    val orange = color == C.Orange
+    val fg = if (orange) C.Orange2 else color
+    Row(
+        modifier.clip(CircleShape).background(if (orange) C.OrangeA else color.copy(alpha = .12f))
+            .border(1.dp, if (orange) Color(0x55FF5A1F) else color.copy(alpha = .27f), CircleShape).padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        if (icon != null) Ico(icon, 12.dp, fg)
+        Text(text, color = fg, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 
-/** Botón en cápsula que se transforma en un círculo con indicador al cargar (como el del video). */
+/** Equivale a .chip neutro de la web. */
+@Composable
+fun Chip(text: String, modifier: Modifier = Modifier, icon: String? = null, color: Color = C.Text, small: Boolean = false) {
+    Row(
+        modifier.clip(CircleShape).background(C.Card2).border(1.dp, C.Line, CircleShape)
+            .padding(horizontal = if (small) 8.dp else 10.dp, vertical = if (small) 2.dp else 4.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        if (icon != null) Ico(icon, if (small) 11.dp else 12.dp, color)
+        Text(text, color = color, fontSize = if (small) 11.sp else 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
+}
+
+/** Botón de la web (.btn): degradado naranja, .ghost y .danger; tamaños sm / md / lg. */
+@Composable
+fun Btn(
+    text: String, modifier: Modifier = Modifier, kind: String = "primary", size: String = "md", icon: String? = null, iconEnd: String? = null,
+    enabled: Boolean = true, loading: Boolean = false, onClick: () -> Unit,
+) {
+    val (padH, padV, fs, r) = when (size) { "sm" -> listOf(14, 7, 13, 10); "lg" -> listOf(22, 15, 16, 15); else -> listOf(20, 11, 15, 13) }
+    val shape = RoundedCornerShape(r.dp)
+    val src = remember { MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+    val sc by animateFloatAsState(if (pressed) 0.97f else 1f, tween(120), label = "btn")
+    val bg: Modifier = when (kind) {
+        "ghost" -> Modifier.background(C.Card2, shape).border(1.dp, C.Line2, shape)
+        "danger" -> Modifier.background(C.Red, shape)
+        else -> Modifier.shadow(8.dp, shape, ambientColor = Color(0x55FF5A1F), spotColor = Color(0x55FF5A1F)).background(C.Grad, shape)
+    }
+    Row(
+        modifier.graphicsLayer { scaleX = sc; scaleY = sc; alpha = if (enabled) 1f else .7f }.then(bg).clip(shape)
+            .clickable(interactionSource = src, indication = null, enabled = enabled && !loading, onClick = onClick)
+            .padding(horizontal = padH.dp, vertical = padV.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) Ico(icon, (fs + 1).dp, Color.White)
+        Text(text, color = if (kind == "ghost") C.Text else Color.White, fontWeight = FontWeight.Bold, fontSize = fs.sp, maxLines = 1)
+        if (iconEnd != null) Ico(iconEnd, (fs + 1).dp, if (kind == "ghost") C.Text else Color.White)
+        if (loading) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+    }
+}
+
+/** Botón principal a todo el ancho (.btn.block.lg); muestra un indicador mientras carga. */
 @Composable
 fun MorphButton(text: String, loading: Boolean = false, modifier: Modifier = Modifier, dark: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
-    val h = 54.dp
-    BoxWithWidth(modifier.fillMaxWidth(), Alignment.Center) { full ->
-        val w by animateDpAsState(if (loading) h else full, spring(Spring.DampingRatioLowBouncy, Spring.StiffnessMediumLow), label = "w")
-        Box(
-            Modifier.width(w).height(h).clip(CircleShape)
-                .background(if (dark) Color.Black else C.Orange)
-                .then(if (dark) Modifier.border(1.dp, C.Line2, CircleShape) else Modifier)
-                .clickable(enabled = enabled && !loading, onClick = onClick),
-            Alignment.Center,
-        ) {
-            if (loading) CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp, modifier = Modifier.size(24.dp))
-            else Text(text, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, maxLines = 1)
-        }
-    }
-}
-
-@Composable
-private fun BoxWithWidth(modifier: Modifier, alignment: Alignment, content: @Composable (Dp) -> Unit) {
-    androidx.compose.foundation.layout.BoxWithConstraints(modifier, alignment) { content(maxWidth) }
+    Btn(text, modifier.fillMaxWidth(), size = "lg", kind = if (dark) "ghost" else "primary", enabled = enabled, loading = loading, onClick = onClick)
 }
 
 @Composable
 fun Ghost(text: String, modifier: Modifier = Modifier, color: Color = C.Text, onClick: () -> Unit) {
-    Box(
-        modifier.height(48.dp).clip(CircleShape).border(1.dp, C.Line2, CircleShape).clickable(onClick = onClick).padding(horizontal = 20.dp),
-        Alignment.Center,
-    ) { Text(text, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = color) }
+    Btn(text, modifier, kind = "ghost", onClick = onClick)
 }
 
 @Composable
@@ -248,44 +292,45 @@ fun Field(
     password: Boolean = false, keyboard: KeyboardType = KeyboardType.Text, singleLine: Boolean = true,
     placeholder: String = "", minLines: Int = 1, ime: ImeAction = ImeAction.Next, onDone: (() -> Unit)? = null,
 ) {
-    var show by remember { mutableStateOf(false) }
-    Column(modifier) {
-        if (label.isNotEmpty()) Text(label, color = C.Mut, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
-        TextField(
-            value = value, onValueChange = onChange, singleLine = singleLine, minLines = minLines,
-            placeholder = { Text(placeholder, color = C.Mut2) },
-            visualTransformation = if (password && !show) PasswordVisualTransformation() else VisualTransformation.None,
-            keyboardOptions = KeyboardOptions(keyboardType = if (password) KeyboardType.Password else keyboard, imeAction = ime),
-            keyboardActions = KeyboardActions(onDone = { onDone?.invoke() }, onGo = { onDone?.invoke() }),
-            trailingIcon = if (password) ({
-                Icon(if (show) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, null, tint = C.Mut,
-                    modifier = Modifier.clip(CircleShape).clickable { show = !show }.padding(8.dp))
-            }) else null,
-            shape = RoundedCornerShape(18.dp),
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = C.Card2, unfocusedContainerColor = C.Card2, disabledContainerColor = C.Card2,
-                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
-                cursorColor = C.Orange, focusedTextColor = C.Text, unfocusedTextColor = C.Text,
-            ),
-            modifier = Modifier.fillMaxWidth().border(1.dp, C.Line, RoundedCornerShape(18.dp)),
-        )
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(12.dp)
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (label.isNotEmpty()) Text(label, color = C.Mut, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+        Box(
+            Modifier.fillMaxWidth()
+                .then(if (focused) Modifier.border(3.dp, C.OrangeA, RoundedCornerShape(15.dp)).padding(3.dp) else Modifier.padding(3.dp))
+                .clip(shape).background(C.Card2).border(1.dp, if (focused) C.Orange else C.Line2, shape).padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            androidx.compose.foundation.text.BasicTextField(
+                value = value, onValueChange = onChange, singleLine = singleLine, minLines = minLines,
+                textStyle = androidx.compose.ui.text.TextStyle(color = C.Text, fontSize = 16.sp, fontFamily = Inter, fontWeight = FontWeight.Medium),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(C.Orange),
+                visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
+                keyboardOptions = KeyboardOptions(keyboardType = if (password) KeyboardType.Password else keyboard, imeAction = ime),
+                keyboardActions = KeyboardActions(onDone = { onDone?.invoke() }, onGo = { onDone?.invoke() }),
+                modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
+                decorationBox = { inner -> Box { if (value.isEmpty()) Text(placeholder, color = C.Mut2, fontSize = 16.sp); inner() } },
+            )
+        }
     }
 }
 
 // ------------------------------------------------------------------ cabeceras
+val LocalRoute = androidx.compose.runtime.compositionLocalOf<String?> { null }
+private val TOP_LEVEL = setOf("ranking", "retos", "rutinas", "tienda", "noticias", "notifs", "inbox", "home", "perfil")
+
+/** Equivale a .page-head de la web: flecha (opcional) + título de 24 px. */
 @Composable
 fun ScreenHeader(title: String, onBack: (() -> Unit)? = null, trailing: @Composable () -> Unit = {}) {
+    val back = if (LocalRoute.current in TOP_LEVEL) null else onBack
     Row(
-        Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        Modifier.fillMaxWidth().padding(start = if (back != null) 8.dp else 14.dp, end = 14.dp, top = 14.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (onBack != null) {
-            Box(Modifier.size(42.dp).clip(CircleShape).background(C.Card2).clickable(onClick = onBack), Alignment.Center) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Volver", tint = C.Text)
-            }
-            Spacer(Modifier.width(12.dp))
+        if (back != null) {
+            Box(Modifier.size(42.dp).clip(CircleShape).clickable(onClick = back), Alignment.Center) { Ico("back", 24.dp, C.Text) }
         }
-        Text(title, style = androidx.compose.material3.MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, fontSize = 24.sp, lineHeight = 29.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         trailing()
     }
 }
@@ -320,54 +365,88 @@ fun CurvedHeader(modifier: Modifier = Modifier, height: Dp = 280.dp, content: @C
     ) { content() }
 }
 
-// ------------------------------------------------------------------ menú inferior: cápsula de vidrio
-data class Tab(val route: String, val label: String, val icon: ImageVector)
+// ------------------------------------------------------------------ menú inferior: cápsula de vidrio flotante
+/** Elemento del menú: icono de la web, o "+" central (compose) o avatar del usuario. */
+data class Tab(val route: String, val label: String, val icon: String, val kind: String = "normal")
 
 @Composable
 fun GlassNav(tabs: List<Tab>, selected: String?, haze: HazeState, modifier: Modifier = Modifier, onSelect: (String) -> Unit) {
-    val itemW = 58.dp; val pad = 8.dp; val h = 66.dp
-    val idx = tabs.indexOfFirst { it.route == selected }
-    val x by animateDpAsState(if (idx >= 0) itemW * idx else 0.dp, spring(dampingRatio = 0.68f, stiffness = 420f), label = "x")
-    val show by animateFloatAsState(if (idx >= 0) 1f else 0f, tween(180), label = "show")
+    val itemW = 62.dp; val pad = 6.dp; val h = 64.dp
     val shape = CircleShape
     val style = remember {
-        HazeStyle(
-            backgroundColor = C.Bg,
-            tint = HazeTint(Color.Black.copy(alpha = 0.22f)),
-            blurRadius = 26.dp,
-            noiseFactor = 0.03f,
-        )
+        HazeStyle(backgroundColor = C.Bg, tint = HazeTint(Color.Black.copy(alpha = 0.20f)), blurRadius = 26.dp, noiseFactor = 0.03f)
     }
     Box(
-        modifier.navigationBarsPadding().padding(bottom = 14.dp)
+        modifier.navigationBarsPadding().padding(bottom = 12.dp)
             .shadow(22.dp, shape, ambientColor = Color.Black.copy(.5f), spotColor = Color.Black.copy(.6f))
             .clip(shape)
             .hazeEffect(haze, style)
-            .background(Color.Black.copy(.24f))
-            .background(Brush.verticalGradient(listOf(Color.White.copy(.16f), Color.White.copy(.04f))))
-            .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(.55f), Color.White.copy(.07f), Color.White.copy(.20f))), shape),
+            .background(Color.Black.copy(.22f))
+            .background(Brush.verticalGradient(listOf(Color.White.copy(.14f), Color.White.copy(.03f))))
+            .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(.50f), Color.White.copy(.06f), Color.White.copy(.18f))), shape),
     ) {
-        Box(Modifier.padding(horizontal = pad).height(h).width(itemW * tabs.size)) {
-            // burbuja de selección
-            Box(
-                Modifier.offset(x = x + 5.dp, y = 8.dp).size(itemW - 10.dp, h - 16.dp)
-                    .scale(show).clip(shape)
-                    .background(Brush.verticalGradient(listOf(Color.White.copy(.34f), Color.White.copy(.14f))))
-                    .border(1.dp, Color.White.copy(.35f), shape),
-            )
-            Row(Modifier.fillMaxSize()) {
-                tabs.forEachIndexed { i, t ->
-                    val on = i == idx
-                    val tint by animateColorAsState(if (on) Color.White else Color.White.copy(.74f), tween(160), label = "t")
-                    val sc by animateFloatAsState(if (on) 1.08f else 1f, spring(0.6f, 500f), label = "s")
-                    Box(
-                        Modifier.width(itemW).fillMaxSize()
-                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onSelect(t.route) },
-                        Alignment.Center,
-                    ) { Icon(t.icon, t.label, tint = tint, modifier = Modifier.size(25.dp).scale(sc)) }
+        Row(Modifier.padding(horizontal = pad).height(h)) {
+            tabs.forEach { t ->
+                val on = t.route == selected
+                val src = remember { MutableInteractionSource() }
+                val pressed by src.collectIsPressedAsState()
+                val sc by animateFloatAsState(if (pressed) 0.88f else 1f, tween(140), label = "tabsc")
+                Box(
+                    Modifier.width(itemW).fillMaxSize().clickable(interactionSource = src, indication = null) { onSelect(t.route) },
+                    Alignment.Center,
+                ) {
+                    when (t.kind) {
+                        "compose" -> Box(
+                            Modifier.graphicsLayer { scaleX = sc; scaleY = sc }.size(50.dp, 38.dp).shadow(10.dp, RoundedCornerShape(13.dp), ambientColor = Color(0x66FF5A1F), spotColor = Color(0x88FF5A1F))
+                                .clip(RoundedCornerShape(13.dp)).background(C.Grad),
+                            Alignment.Center,
+                        ) { Ico("plus", 24.dp, Color.White, stroke = 2.4f) }
+                        else -> Column(Modifier.graphicsLayer { scaleX = sc; scaleY = sc }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            if (t.kind == "avatar") {
+                                Box(Modifier.size(28.dp).then(if (on) Modifier.border(2.dp, C.Orange, CircleShape) else Modifier).padding(if (on) 2.dp else 0.dp), Alignment.Center) {
+                                    Av(Session.user?.s("avatar"), Session.user?.s("name").orEmpty(), if (on) 24.dp else 26.dp)
+                                }
+                            } else Ico(t.icon, 24.dp, if (on) C.Orange else Color.White.copy(.80f), stroke = if (on) 2.4f else 2f)
+                            Text(t.label, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = if (on) Color.White else Color.White.copy(.65f), maxLines = 1)
+                        }
+                    }
                 }
             }
         }
+    }
+}
+
+/** Barra superior de la web (.topbar): logo a la izquierda y los 5 iconos de acción. */
+@Composable
+fun WebTopBar(onNav: (String) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().background(Color(0xDB0B0B0D)).windowInsetsPadding(WindowInsets.statusBars).height(54.dp).padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        androidx.compose.foundation.Image(
+            androidx.compose.ui.res.painterResource(R.drawable.logo_h), "RADICAL",
+            Modifier.height(26.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onNav("home") },
+            contentScale = ContentScale.Fit, alignment = Alignment.CenterStart,
+        )
+        Spacer(Modifier.weight(1f))
+        TopIcon("search", 0) { onNav("buscar") }
+        TopIcon("megaphone", 0) { onNav("noticias") }
+        TopIcon("bag", 0) { onNav("tienda") }
+        TopIcon("bell", Session.notifications) { onNav("notifs") }
+        TopIcon("send", Session.messages) { onNav("inbox") }
+    }
+    Box(Modifier.fillMaxWidth().height(1.dp).background(C.Line))
+}
+
+@Composable
+fun TopIcon(name: String, badge: Int, onClick: () -> Unit) {
+    Box(Modifier.size(42.dp).clip(CircleShape).clickable(onClick = onClick), Alignment.Center) {
+        Ico(name, 23.dp, C.Text)
+        if (badge > 0) Box(
+            Modifier.align(Alignment.TopEnd).padding(top = 3.dp, end = 1.dp).clip(CircleShape).background(C.Orange)
+                .defaultMinSize(minWidth = 17.dp, minHeight = 17.dp).padding(horizontal = 4.dp),
+            Alignment.Center,
+        ) { Text(if (badge > 9) "9+" else "$badge", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold) }
     }
 }
 

@@ -65,6 +65,7 @@ import kotlinx.coroutines.delay
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WebIcons.init(applicationContext)
         Net.init(this)
         Coil.setImageLoader(
             ImageLoader.Builder(this)
@@ -133,12 +134,14 @@ fun Toaster() {
 }
 
 val TABS = listOf(
-    Tab("home", "Inicio", Icons.Rounded.Home),
-    Tab("ranking", "Ranking", Icons.Rounded.EmojiEvents),
-    Tab("retos", "Retos", Icons.Rounded.Bolt),
-    Tab("ejercicios", "Ejercicios", Icons.Rounded.FitnessCenter),
-    Tab("perfil", "Perfil", Icons.Rounded.Person),
+    Tab("home", "Inicio", "home"),
+    Tab("ranking", "Ranking", "rank"),
+    Tab("crear", "Publicar", "plus", "compose"),
+    Tab("retos", "Retos", "bolt"),
+    Tab("perfil", "Perfil", "user", "avatar"),
 )
+/** Como en la web: la barra superior y el menú se ven en todas partes menos en el chat y al crear. */
+fun chromeVisible(route: String?) = route != null && route != "chat/{id}" && route != "crear"
 
 @Composable
 fun Shell(start: String = "home") {
@@ -150,15 +153,19 @@ fun Shell(start: String = "home") {
         while (true) { runCatching { Session.counters() }; delay(45_000) }
     }
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().hazeSource(haze)) { Routes(nav, start) }
+        Column(Modifier.fillMaxSize().hazeSource(haze)) {
+            if (chromeVisible(route)) WebTopBar { r -> if (r != route) nav.navigate(r) { launchSingleTop = true } }
+            Box(Modifier.weight(1f).then(if (chromeVisible(route)) Modifier else Modifier.statusBarsPadding())) { androidx.compose.runtime.CompositionLocalProvider(LocalRoute provides route) { Routes(nav, start) } }
+        }
         AnimatedVisibility(
-            route in TABS.map { it.route },
+            chromeVisible(route),
             modifier = Modifier.align(Alignment.BottomCenter),
             enter = fadeIn(tween(200)) + slideInVertically(tween(260)) { it },
             exit = fadeOut(tween(120)) + slideOutVertically(tween(160)) { it },
         ) {
             GlassNav(TABS, route, haze) { r ->
-                if (r != route) nav.navigate(r) {
+                if (r == "crear") nav.navigate("crear")
+                else if (r != route) nav.navigate(r) {
                     popUpTo("home") { saveState = true }
                     launchSingleTop = true; restoreState = true
                 }
@@ -181,6 +188,7 @@ fun Routes(nav: NavHostController, start: String = "home") {
     ) {
         composable("home") { HomeScreen(nav) }
         composable("ranking") { RankingScreen(nav) }
+        composable("temporadas") { SeasonsScreen(nav) }
         composable("retos") { ChallengesScreen(nav) }
         composable("ejercicios") { ExercisesScreen(nav) }
         composable("perfil") { ProfileScreen(Session.id, nav, mine = true) }

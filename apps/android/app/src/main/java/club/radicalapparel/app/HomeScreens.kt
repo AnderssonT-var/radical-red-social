@@ -1,5 +1,7 @@
 package club.radicalapparel.app
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -70,310 +72,6 @@ import androidx.navigation.NavController
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
-
-// ------------------------------------------------------------------ inicio
-@Composable
-fun HomeScreen(nav: NavController) {
-    val scope = rememberCoroutineScope()
-    val extras = rememberLoader { Net.obj("home/extras") }
-    val stories = rememberLoader { Net.arr("stories").objs() }
-    val posts = remember { mutableStateListOf<JSONObject>() }
-    var next by remember { mutableStateOf<String?>(null) }
-    var loading by remember { mutableStateOf(false) }
-    var done by remember { mutableStateOf(false) }
-    var viewer by remember { mutableStateOf<Pair<List<JSONObject>, Int>?>(null) }
-
-    fun more(reset: Boolean = false) {
-        if (loading || (done && !reset)) return
-        loading = true
-        scope.launch {
-            try {
-                val q = if (!reset && next != null) "feed?before=" + Uri.encode(next) else "feed"
-                val j = Net.obj(q)
-                if (reset) posts.clear()
-                posts.addAll(j.a("items").objs())
-                next = if (j.isNull("next")) null else j.s("next")
-                done = next == null
-            } catch (_: Exception) { done = true }
-            loading = false
-        }
-    }
-    LaunchedEffect(Unit) { more(true) }
-
-    val list = rememberLazyListState()
-    val atEnd by remember { derivedStateOf { val li = list.layoutInfo; li.visibleItemsInfo.lastOrNull()?.index == li.totalItemsCount - 1 } }
-    LaunchedEffect(atEnd) { if (atEnd && posts.isNotEmpty()) more() }
-
-    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = NavPad) {
-        item {
-            Row(
-                Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp).statusPad(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("RADICAL", fontWeight = FontWeight.Black, fontSize = 22.sp, letterSpacing = 4.sp)
-                    Text("Hola, ${Session.user?.s("name")?.substringBefore(' ').orEmpty()} 👋", color = C.Mut, fontSize = 13.sp)
-                }
-                RoundBtn(Icons.Rounded.Search, "Buscar") { nav.navigate("buscar") }
-                Spacer(Modifier.width(6.dp))
-                RoundBtn(Icons.Rounded.Send, "Mensajes", Session.messages) { nav.navigate("inbox") }
-                Spacer(Modifier.width(6.dp))
-                RoundBtn(Icons.Rounded.Notifications, "Avisos", Session.notifications) { nav.navigate("notifs") }
-                Spacer(Modifier.width(6.dp))
-                RoundBtn(Icons.Rounded.GridView, "Más") { nav.navigate("mas") }
-            }
-        }
-        item {
-            stories.data?.let { st ->
-                LazyRow(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    item { MyStoryAdd(nav) }
-                    items(st.size) { i ->
-                        val g = st[i]
-                        val u = g.o("user")
-                        Column(Modifier.clickable { viewer = st to i }, horizontalAlignment = Alignment.CenterHorizontally) {
-                            if (g.b("seen")) Av(u?.s("avatar"), u?.s("name").orEmpty(), 66.dp, modifier = Modifier.border(2.dp, C.Line2, CircleShape))
-                            else Av(u?.s("avatar"), u?.s("name").orEmpty(), 66.dp, ring = true)
-                            Text(if (g.b("mine")) "Tu historia" else u?.s("name")?.substringBefore(' ').orEmpty(), fontSize = 11.sp, color = C.Mut, maxLines = 1, modifier = Modifier.width(66.dp).padding(top = 4.dp), overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-            }
-        }
-        extras.data?.let { ex ->
-            item { StreakCard(ex.o("streak"), ex.o("me"), nav) { extras.load() } }
-            ex.o("challenge")?.let { ch -> item { ChallengeCard(ch, nav) } }
-            ex.o("routine")?.let { r -> item { TodayRoutine(r, nav) } }
-        }
-        items(posts.size) { i ->
-            PostCard(posts[i], nav, onDeleted = { posts.remove(posts[i]) })
-        }
-        item {
-            when {
-                loading -> Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) { androidx.compose.material3.CircularProgressIndicator(color = C.Orange, modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp) }
-                posts.isEmpty() && done -> Empty("Aún no hay publicaciones.\nSé el primero en compartir tu entrenamiento.")
-            }
-        }
-    }
-    viewer?.let { (g, i) -> StoryViewer(g, i, nav) { viewer = null; stories.load() } }
-}
-
-@Composable
-private fun MyStoryAdd(nav: NavController) {
-    Column(Modifier.clickable { nav.navigate("crear") }, horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(66.dp).clip(CircleShape).background(C.Card2).border(1.dp, C.Line2, CircleShape), Alignment.Center) {
-            Icon(Icons.Rounded.Add, null, tint = C.Orange, modifier = Modifier.size(30.dp))
-        }
-        Text("Publicar", fontSize = 11.sp, color = C.Mut, modifier = Modifier.padding(top = 4.dp))
-    }
-}
-
-@Composable
-fun StreakCard(st: JSONObject?, me: JSONObject?, nav: NavController, onChange: () -> Unit) {
-    if (st == null) return
-    val scope = rememberCoroutineScope()
-    val days = st.o("thisWeek")?.a("days")?.objs().orEmpty()
-    val todayDone = days.firstOrNull { it.b("today") }?.b("trained") == true
-    var busy by remember { mutableStateOf(false) }
-    Card(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth(), onClick = { nav.navigate("perfil") }) {
-        Column {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("🔥 Racha de ${st.i("current")} ${if (st.i("current") == 1) "semana" else "semanas"}", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
-                    Muted("Meta: ${st.i("goal")} días por semana · Mejor: ${st.i("best")}")
-                }
-                me?.let {
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text("#${it.i("position")}", fontWeight = FontWeight.ExtraBold, color = C.Orange, fontSize = 20.sp)
-                        Muted("${it.i("points")} pts", size = 12)
-                    }
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                val names = listOf("L", "M", "X", "J", "V", "S", "D")
-                days.forEachIndexed { i, d ->
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(
-                            Modifier.size(38.dp).clip(CircleShape)
-                                .background(if (d.b("trained")) C.Orange else C.Card2)
-                                .then(if (d.b("today")) Modifier.border(2.dp, C.Orange, CircleShape) else Modifier),
-                            Alignment.Center,
-                        ) { if (d.b("trained")) Text("✓", color = Color.White, fontWeight = FontWeight.ExtraBold) }
-                        Text(names.getOrElse(i) { "" }, color = C.Mut, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
-                    }
-                }
-            }
-            if (!todayDone) {
-                Spacer(Modifier.height(14.dp))
-                MorphButton("Hoy sí entrené", loading = busy) {
-                    busy = true
-                    scope.launch {
-                        try {
-                            val j = Net.post("checkin")
-                            toast(if (j.i("points") > 0) "¡Asistencia registrada! +${j.i("points")} pts" else "¡Asistencia registrada!")
-                            onChange()
-                        } catch (e: ApiError) { toast(e.message ?: "", true) }
-                        busy = false
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun ChallengeCard(ch: JSONObject, nav: NavController) {
-    Card(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth(), pad = 0.dp, onClick = { nav.navigate("reto/${ch.i("id")}") }) {
-        Column {
-            Box {
-                Img(ch.s("image"), Modifier.fillMaxWidth().height(150.dp))
-                Box(Modifier.fillMaxWidth().height(150.dp).background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(.78f)))))
-                Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
-                    Tag("RETO ACTIVO · ${ch.i("points")} pts")
-                    Spacer(Modifier.height(6.dp))
-                    Text(ch.s("title"), fontWeight = FontWeight.ExtraBold, fontSize = 19.sp, color = Color.White)
-                }
-            }
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(endsIn(ch.s("end_at")), fontWeight = FontWeight.Bold, color = C.Orange, fontSize = 13.sp)
-                    Muted("${ch.i("participants")} participantes · ${ch.s("prize")}", size = 12, maxLines = 1)
-                }
-                ch.a("top").objs().take(3).forEach { Av(it.s("avatar"), it.s("name"), 30.dp, modifier = Modifier.padding(start = 2.dp)) }
-            }
-        }
-    }
-}
-
-@Composable
-fun TodayRoutine(r: JSONObject, nav: NavController) {
-    Card(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth(), onClick = { nav.navigate("rutina/${r.i("id")}") }) {
-        Column {
-            Tag("TU RUTINA DE HOY")
-            Spacer(Modifier.height(8.dp))
-            Text(r.s("title").ifEmpty { r.o("routine")?.s("title").orEmpty() }, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
-            Muted(r.s("day_name").ifEmpty { "Abre la rutina para ver los ejercicios" })
-        }
-    }
-}
-
-// ------------------------------------------------------------------ publicación
-private fun hashText(t: String) = buildAnnotatedString {
-    val re = Regex("(#\\w+|@\\w+)")
-    var last = 0
-    re.findAll(t).forEach { m ->
-        append(t.substring(last, m.range.first))
-        withStyle(SpanStyle(color = C.Orange, fontWeight = FontWeight.SemiBold)) { append(m.value) }
-        last = m.range.last + 1
-    }
-    append(t.substring(last))
-}
-
-@Composable
-fun PostCard(p: JSONObject, nav: NavController, detail: Boolean = false, onDeleted: () -> Unit = {}) {
-    val scope = rememberCoroutineScope()
-    val ctx = LocalContext.current
-    val a = p.o("author")
-    val id = p.i("id")
-    var liked by remember(id) { mutableStateOf(p.b("liked")) }
-    var likes by remember(id) { mutableStateOf(p.i("likes")) }
-    var saved by remember(id) { mutableStateOf(p.b("saved")) }
-    var menu by remember { mutableStateOf(false) }
-    val kind = p.s("kind")
-    val meta = p.o("meta")
-    val isGym = a == null || a.i("id") == 0
-
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Av(a?.s("avatar"), a?.s("name") ?: "RADICAL", 42.dp, modifier = Modifier.clickable(enabled = !isGym) { nav.navigate("user/${a?.i("id")}") })
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(a?.s("name") ?: "RADICAL", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                Muted(listOfNotNull("@" + (a?.s("username") ?: "radical"), ago(p.s("created_at")), p.s("location").ifBlank { null }).joinToString(" · "), size = 12, maxLines = 1)
-            }
-            if (!isGym && (a?.i("id") == Session.id || Session.isStaff)) {
-                Box {
-                    Icon(Icons.Rounded.MoreHoriz, null, tint = C.Mut, modifier = Modifier.clip(CircleShape).clickable { menu = true }.padding(6.dp))
-                    androidx.compose.material3.DropdownMenu(menu, { menu = false }, containerColor = C.Card2) {
-                        androidx.compose.material3.DropdownMenuItem(text = { Text("Eliminar", color = C.Red) }, onClick = {
-                            menu = false
-                            scope.launch { try { Net.delete("posts/$id"); toast("Publicación eliminada"); onDeleted() } catch (e: ApiError) { toast(e.message ?: "", true) } }
-                        })
-                    }
-                }
-            }
-        }
-        if (kind != "post") KindBanner(kind, meta)
-        val text = p.s("text")
-        if (text.isNotBlank()) Text(hashText(text), Modifier.padding(horizontal = 16.dp, vertical = 8.dp).clickable(enabled = !detail) { nav.navigate("post/$id") }, fontSize = 15.sp, lineHeight = 21.sp)
-        val m = media(p.s("media"))
-        if (m != null) {
-            if (p.s("media_type") == "video") {
-                Box(
-                    Modifier.padding(horizontal = 12.dp).fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(22.dp)).background(Color.Black)
-                        .clickable { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(m)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
-                    Alignment.Center,
-                ) {
-                    Box(Modifier.size(64.dp).clip(CircleShape).background(Color.White.copy(.22f)), Alignment.Center) { Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(38.dp)) }
-                    Text("Ver video", color = Color.White.copy(.8f), modifier = Modifier.align(Alignment.BottomCenter).padding(14.dp), fontSize = 12.sp)
-                }
-            } else {
-                Img(p.s("media"), Modifier.padding(horizontal = 12.dp).fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(22.dp)).clickable(enabled = !detail) { nav.navigate("post/$id") })
-            }
-        }
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                Modifier.clip(CircleShape).clickable {
-                    liked = !liked; likes += if (liked) 1 else -1
-                    scope.launch { runCatching { Net.post("posts/$id/like", jsonOf("reaction" to "fire")) } }
-                }.padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, null, tint = if (liked) C.Orange else C.Text, modifier = Modifier.size(24.dp))
-                Text("  $likes", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            }
-            Row(Modifier.clip(CircleShape).clickable { nav.navigate("post/$id") }.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.ChatBubbleOutline, null, modifier = Modifier.size(23.dp))
-                Text("  ${p.i("comments")}", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            }
-            Spacer(Modifier.weight(1f))
-            Icon(
-                if (saved) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder, null, tint = if (saved) C.Orange else C.Text,
-                modifier = Modifier.clip(CircleShape).clickable {
-                    saved = !saved
-                    scope.launch { runCatching { Net.post("posts/$id/save") } }
-                }.padding(8.dp).size(24.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun KindBanner(kind: String, meta: JSONObject?) {
-    val (label, line) = when (kind) {
-        "pr" -> "🏆 NUEVO PR" to "${meta?.s("exercise").orEmpty()} · ${num(meta?.d("value") ?: 0.0)} ${meta?.s("unit").orEmpty()}" + (meta?.i("reps")?.takeIf { it > 1 }?.let { " x$it" } ?: "")
-        "streak" -> "🔥 RACHA" to "${meta?.i("weeks") ?: meta?.i("current") ?: 0} semanas seguidas"
-        "progress" -> "📈 PROGRESO" to (meta?.d("weight")?.takeIf { it > 0 }?.let { "${num(it)} kg" } ?: "Nueva medición")
-        "result" -> "🏁 RESULTADOS" to ""
-        "badge" -> "🎖 INSIGNIA" to meta?.s("name").orEmpty()
-        else -> kind.uppercase() to ""
-    }
-    Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(14.dp)).background(C.OrangeA).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = C.Orange, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
-        if (line.isNotBlank()) Text("  ·  $line", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-    }
-    if (kind == "result" && meta != null) {
-        Column(Modifier.padding(horizontal = 16.dp)) {
-            meta.a("winners").objs().forEach { w ->
-                Row(Modifier.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Av(w.s("avatar"), w.s("name"), 28.dp); Spacer(Modifier.width(8.dp))
-                    Text("🥇 ${w.s("name")}", fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                    Muted("${w.s("label")} · ${num(w.d("result"))} ${meta.s("unit")}")
-                }
-            }
-        }
-    }
-}
 
 // ------------------------------------------------------------------ historias
 @Composable
@@ -494,30 +192,18 @@ fun PostScreen(id: Int, nav: NavController) {
 @Composable
 fun NewsScreen(nav: NavController) {
     val l = rememberLoader { Net.obj("feed?scope=news").a("items").objs() }
-    Column(Modifier.fillMaxSize()) {
-        ScreenHeader("Noticias del gimnasio", onBack = { nav.popBackStack() })
-        Load(l) { items ->
-            LazyColumn(contentPadding = NavPad) {
-                items(items.size) { i ->
-                    val it = items[i]
-                    if (it.s("type") == "announcement") {
-                        Card(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth(), pad = 0.dp) {
-                            Column {
-                                if (it.s("image").isNotBlank()) Img(it.s("image"), Modifier.fillMaxWidth().height(160.dp))
-                                Column(Modifier.padding(16.dp)) {
-                                    Tag(it.s("kind").uppercase())
-                                    Spacer(Modifier.height(8.dp))
-                                    Text(it.s("title"), fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(it.s("body"), color = C.Mut, lineHeight = 20.sp)
-                                    Muted(dayLabel(it.s("created_at")), Modifier.padding(top = 8.dp), size = 12)
-                                }
-                            }
-                        }
-                    } else PostCard(it, nav)
-                }
-                if (items.isEmpty()) item { Empty("Sin noticias por ahora.") }
-            }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 130.dp)) {
+        Row(Modifier.padding(start = PadX, end = PadX, top = 14.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Noticias", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp, modifier = Modifier.weight(1f))
+            Btn("Encuestas", size = "sm", kind = "ghost", icon = "chart") { nav.navigate("encuestas") }
+        }
+        Text("Avisos, promociones y novedades oficiales del gimnasio.", color = C.Mut, fontSize = 15.sp, modifier = Modifier.padding(start = PadX, end = PadX, bottom = 14.dp))
+        val items = l.data
+        if (items == null) Spin()
+        else if (items.isEmpty()) WebEmpty("megaphone", "Sin noticias por ahora", "Aquí verás los avisos y novedades del gimnasio")
+        else {
+            items.forEach { FeedItem(it, nav) }
+            Text("Estás al día 💪", color = C.Mut, fontSize = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(16.dp))
         }
     }
 }
@@ -570,4 +256,15 @@ fun SavedScreen(nav: NavController) {
             }
         }
     }
+}
+
+internal fun hashText(t: String) = buildAnnotatedString {
+    val re = Regex("(#\\w+|@\\w+)")
+    var last = 0
+    re.findAll(t).forEach { m ->
+        append(t.substring(last, m.range.first))
+        withStyle(SpanStyle(color = C.Orange2, fontWeight = FontWeight.SemiBold)) { append(m.value) }
+        last = m.range.last + 1
+    }
+    append(t.substring(last))
 }
