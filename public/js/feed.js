@@ -194,6 +194,10 @@ actions.postMenu = async (el) => {
   const id = +el.dataset.id; const p = await api('posts/' + id);
   const items = [{ label: 'Ver publicación', icon: 'eye', run: () => go('#/post/' + id) }, { label: 'Compartir por mensaje', icon: 'send', run: () => shareSheet('post', id) },
     { label: 'Copiar enlace', icon: 'link', run: () => { navigator.clipboard?.writeText(`${location.origin}/#/post/${id}`); toast('Enlace copiado'); } }];
+  if (p.author.id === state.user.id) {
+    items.push({ label: 'Editar descripción', icon: 'edit', run: async () => { const t = prompt('Editar descripción', p.text || ''); if (t === null) return; const r = await api('posts/' + id, { method: 'PUT', body: { text: t } }); $$(`#post-${id} .post-text`).forEach((n) => { n.innerHTML = `<a href="#/u/${p.author.id}"><b>${esc(p.author.username)}</b></a> ${linkify(r.text)}`; }); toast('Descripción actualizada', 'ok'); } });
+    items.push({ label: p.no_comments ? 'Activar comentarios' : 'Desactivar comentarios', icon: 'comment', run: async () => { await api('posts/' + id, { method: 'PUT', body: { no_comments: !p.no_comments } }); toast(p.no_comments ? 'Comentarios activados' : 'Comentarios desactivados', 'ok'); } });
+  }
   if (p.author.id === state.user.id || isStaff()) items.push({ label: 'Eliminar publicación', icon: 'trash', danger: true, run: async () => { if (await confirmBox('¿Eliminar esta publicación?', 'Eliminar', true)) { await api('posts/' + id, { method: 'DELETE' }); $$(`#post-${id}`).forEach((n) => n.remove()); toast('Publicación eliminada'); if (location.hash.startsWith('#/post/')) go('#/'); } } });
   if (p.author.id !== state.user.id) items.push({ label: 'Reportar', icon: 'flag', danger: true, run: async () => { const reason = prompt('¿Por qué reportas esta publicación?'); if (reason) { await api('reports', { method: 'POST', body: { type: 'post', id, reason } }); toast('Reporte enviado a administración'); } } });
   menuSheet(items);
@@ -206,7 +210,9 @@ actions.annMenu = (el) => {
 // ---------------- comentarios ----------------
 function commentHtml(c, postOwner) {
   const can = c.user_id === state.user.id || postOwner === state.user.id || isStaff();
-  return `<div class="cm" id="cm-${c.id}"><a href="#/u/${c.user_id}">${avatar(c, 34)}</a><div class="grow"><div><a href="#/u/${c.user_id}"><b>${esc(c.username)}</b></a> ${linkify(c.text)}</div><small class="muted">${ago(c.created_at)}</small></div>${can ? `<button class="icon-btn sm" data-act="delComment" data-id="${c.id}" aria-label="Eliminar">${ico('trash', 16)}</button>` : ''}</div>`;
+  return `<div class="cm ${c.parent_id ? 'reply' : ''}" id="cm-${c.id}" data-pid="${c.parent_id || ''}"><a href="#/u/${c.user_id}">${avatar(c, c.parent_id ? 26 : 34)}</a><div class="grow">${c.pinned ? `<small class="muted">${ico('pin', 11)} Fijado</small>` : ''}<div><a href="#/u/${c.user_id}"><b>${esc(c.username)}</b></a> ${linkify(c.text)}</div>
+    <small class="muted cm-meta">${ago(c.created_at)}${c.likes ? ` · ${c.likes} like${c.likes > 1 ? 's' : ''}` : ''} · <button class="link-btn" data-act="replyComment" data-id="${c.parent_id || c.id}" data-user="${esc(c.username)}">Responder</button>${postOwner === state.user.id && !c.parent_id ? ` · <button class="link-btn" data-act="pinComment" data-id="${c.id}">${c.pinned ? 'Soltar' : 'Fijar'}</button>` : ''}${can ? ` · <button class="link-btn" data-act="delComment" data-id="${c.id}">Eliminar</button>` : ''}</small></div>
+    <button class="icon-btn sm cm-like ${c.liked ? 'on' : ''}" data-act="likeComment" data-id="${c.id}" aria-label="Me gusta">${ico('heart', 15, c.liked ? 'var(--red)' : '')}</button></div>`;
 }
 export async function commentsInto(box, postId, ownerId) {
   const list = await api(`posts/${postId}/comments`);
@@ -219,12 +225,18 @@ actions.comments = async (el) => {
 };
 forms.comment = async (f) => {
   const id = f.dataset.id; const text = f.elements.text.value.trim(); if (!text) return;
-  const c = await api(`posts/${id}/comments`, { method: 'POST', body: { text } });
+  const parent = +f.dataset.parent || 0;
+  const c = await api(`posts/${id}/comments`, { method: 'POST', body: { text, parent_id: parent || undefined } });
   const box = $('#cm-box') || $('#detail-cm'); if (box.querySelector('.empty')) box.innerHTML = '';
-  box.insertAdjacentHTML('beforeend', commentHtml(c, +f.dataset.owner)); f.reset(); box.scrollTop = box.scrollHeight;
+  if (parent) { const sib = $$(`[data-pid="${parent}"]`, box).pop() || $('#cm-' + parent, box); sib ? sib.insertAdjacentHTML('afterend', commentHtml(c, +f.dataset.owner)) : box.insertAdjacentHTML('beforeend', commentHtml(c, +f.dataset.owner)); }
+  else box.insertAdjacentHTML('beforeend', commentHtml(c, +f.dataset.owner));
+  f.reset(); delete f.dataset.parent; f.elements.text.placeholder = 'Añade un comentario…'; box.scrollTop = box.scrollHeight;
   $$(`#post-${id} .post-cm`).forEach((b) => { const n = $$('.cm', box).length; b.textContent = `Ver los ${n} comentarios`; });
 };
-actions.delComment = async (el) => { await api('comments/' + el.dataset.id, { method: 'DELETE' }); $('#cm-' + el.dataset.id)?.remove(); };
+actions.delComment = async (el) => { await api('comments/' + el.dataset.id, { method: 'DELETE' }); $$(`#cm-${el.dataset.id}, [data-pid="${el.dataset.id}"]`).forEach((n) => n.remove()); };
+actions.likeComment = async (el) => { const r = await api(`comments/${el.dataset.id}/like`, { method: 'POST' }); el.classList.toggle('on', r.liked); el.innerHTML = ico('heart', 15, r.liked ? 'var(--red)' : ''); };
+actions.pinComment = async (el) => { await api(`comments/${el.dataset.id}/pin`, { method: 'POST' }); const f = $('.cm-form'); const box = $('#cm-box') || $('#detail-cm'); if (f && box) await commentsInto(box, +f.dataset.id, +f.dataset.owner); };
+actions.replyComment = (el) => { const f = $('.cm-form'); if (!f) return; f.dataset.parent = el.dataset.id; const i = f.elements.text; i.value = `@${el.dataset.user} `; i.placeholder = `Respondiendo a @${el.dataset.user}…`; i.focus(); };
 
 // ---------------- compartir (mensaje privado) ----------------
 export async function shareSheet(kind, id) {

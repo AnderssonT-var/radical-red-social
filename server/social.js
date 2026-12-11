@@ -306,23 +306,62 @@ r.post('/posts/:id/save', (req, res) => {
 r.get('/saved', (req, res) => {
   res.json(queryPosts(req.user, 'p.id IN (SELECT post_id FROM saves WHERE user_id=@me)', {}, 'ORDER BY p.created_at DESC LIMIT 60'));
 });
+const CM_SEL = `SELECT c.id,c.text,c.created_at,c.user_id,c.parent_id,c.pinned,u.name,u.username,u.avatar,
+  (SELECT COUNT(*) FROM comment_likes l WHERE l.comment_id=c.id) likes,
+  EXISTS(SELECT 1 FROM comment_likes l WHERE l.comment_id=c.id AND l.user_id=?) liked
+  FROM comments c JOIN users u ON u.id=c.user_id`;
+const cmOut = (c) => ({ ...c, liked: !!c.liked, pinned: !!c.pinned });
 r.get('/posts/:id/comments', (req, res) => {
   if (!getPost(req.user, +req.params.id)) return res.status(404).json({ error: 'No existe' });
-  res.json(db.prepare(`SELECT c.id,c.text,c.created_at,c.user_id,u.name,u.username,u.avatar FROM comments c JOIN users u ON u.id=c.user_id
-    WHERE c.post_id=? AND c.deleted=0 ORDER BY c.id ASC LIMIT 200`).all(+req.params.id));
+  // ordenados como en Instagram: fijado primero, luego cronológico; cada respuesta va tras su comentario
+  const all = db.prepare(`${CM_SEL} WHERE c.post_id=? AND c.deleted=0 ORDER BY c.id ASC LIMIT 400`).all(req.user.id, +req.params.id).map(cmOut);
+  const top = all.filter((c) => !c.parent_id).sort((a, b) => (b.pinned - a.pinned) || a.id - b.id), out = [];
+  for (const t of top) { out.push(t); all.filter((x) => x.parent_id === t.id).forEach((x) => out.push(x)); }
+  res.json(out);
 });
 r.post('/posts/:id/comments', (req, res) => {
   const id = +req.params.id; const text = clean(req.body?.text, 500);
   const p = db.prepare('SELECT * FROM posts WHERE id=? AND deleted=0').get(id);
   if (!p || !text || !getPost(req.user, id)) return res.status(400).json({ error: 'Comentario vacío' });
-  const cid = db.prepare('INSERT INTO comments(post_id,user_id,text) VALUES(?,?,?)').run(id, req.user.id, text).lastInsertRowid;
-  L.notify(p.user_id, 'comment', `${req.user.name} comentó: “${text.slice(0, 60)}”`, `#/post/${id}`, req.user.id);
-  res.json(db.prepare('SELECT c.id,c.text,c.created_at,c.user_id,u.name,u.username,u.avatar FROM comments c JOIN users u ON u.id=c.user_id WHERE c.id=?').get(cid));
+  if (p.no_comments && p.user_id !== req.user.id) return res.status(403).json({ error: 'Los comentarios están desactivados en esta publicación' });
+  let parent = null;
+  if (+req.body?.parent_id) {
+    parent = db.prepare('SELECT * FROM comments WHERE id=? AND post_id=? AND deleted=0').get(+req.body.parent_id, id);
+    if (!parent) return res.status(400).json({ error: 'El comentario ya no existe' });
+    if (parent.parent_id) parent = db.prepare('SELECT * FROM comments WHERE id=?').get(parent.parent_id) || parent; // una sola capa de respuestas
+  }
+  const cid = db.prepare('INSERT INTO comments(post_id,user_id,text,parent_id) VALUES(?,?,?,?)').run(id, req.user.id, text, parent ? parent.id : null).lastInsertRowid;
+  if (parent && parent.user_id !== req.user.id) L.notify(parent.user_id, 'comment', `${req.user.name} respondió tu comentario: “${text.slice(0, 60)}”`, `#/post/${id}`, req.user.id);
+  if (!parent || p.user_id !== parent.user_id) L.notify(p.user_id, 'comment', `${req.user.name} comentó: “${text.slice(0, 60)}”`, `#/post/${id}`, req.user.id);
+  res.json(cmOut(db.prepare(`${CM_SEL} WHERE c.id=?`).get(req.user.id, cid)));
+});
+r.post('/comments/:id/like', (req, res) => {
+  const c = db.prepare('SELECT c.*, p.id pid FROM comments c JOIN posts p ON p.id=c.post_id WHERE c.id=? AND c.deleted=0 AND p.deleted=0').get(+req.params.id);
+  if (!c || !getPost(req.user, c.pid)) return res.status(404).json({ error: 'No existe' });
+  const has = db.prepare('SELECT 1 FROM comment_likes WHERE comment_id=? AND user_id=?').get(c.id, req.user.id);
+  if (has) db.prepare('DELETE FROM comment_likes WHERE comment_id=? AND user_id=?').run(c.id, req.user.id);
+  else { db.prepare('INSERT INTO comment_likes(comment_id,user_id) VALUES(?,?)').run(c.id, req.user.id); if (c.user_id !== req.user.id) L.notify(c.user_id, 'like', `${req.user.name} le dio like a tu comentario`, `#/post/${c.pid}`, req.user.id); }
+  res.json({ liked: !has, likes: db.prepare('SELECT COUNT(*) n FROM comment_likes WHERE comment_id=?').get(c.id).n });
+});
+r.post('/comments/:id/pin', (req, res) => { // el autor de la publicación fija o suelta un comentario
+  const c = db.prepare('SELECT c.*, p.user_id owner FROM comments c JOIN posts p ON p.id=c.post_id WHERE c.id=? AND c.deleted=0').get(+req.params.id);
+  if (!c || c.owner !== req.user.id || c.parent_id) return res.status(403).json({ error: 'Sin permiso' });
+  const to = c.pinned ? 0 : 1; if (to) db.prepare('UPDATE comments SET pinned=0 WHERE post_id=?').run(c.post_id);
+  db.prepare('UPDATE comments SET pinned=? WHERE id=?').run(to, c.id); res.json({ pinned: !!to });
 });
 r.delete('/comments/:id', (req, res) => {
   const c = db.prepare('SELECT c.*, p.user_id owner FROM comments c JOIN posts p ON p.id=c.post_id WHERE c.id=?').get(+req.params.id);
   if (!c || (c.user_id !== req.user.id && c.owner !== req.user.id && !isStaff(req.user))) return res.status(403).json({ error: 'Sin permiso' });
-  db.prepare('UPDATE comments SET deleted=1 WHERE id=?').run(c.id); res.json({ ok: true });
+  db.prepare('UPDATE comments SET deleted=1 WHERE id=? OR parent_id=?').run(c.id, c.id); res.json({ ok: true });
+});
+// editar la descripción / activar o desactivar comentarios (solo el autor)
+r.put('/posts/:id', (req, res) => {
+  const p = db.prepare('SELECT * FROM posts WHERE id=? AND deleted=0').get(+req.params.id);
+  if (!p || p.user_id !== req.user.id) return res.status(403).json({ error: 'Sin permiso' });
+  const b = req.body || {};
+  if ('text' in b) { const t = clean(b.text, 2200); if (!t && !p.media) return res.status(400).json({ error: 'La publicación no puede quedar vacía' }); db.prepare("UPDATE posts SET text=?, edited_at=datetime('now') WHERE id=?").run(t, p.id); }
+  if ('no_comments' in b) db.prepare('UPDATE posts SET no_comments=? WHERE id=?').run(b.no_comments ? 1 : 0, p.id);
+  res.json({ ok: true, text: db.prepare('SELECT text FROM posts WHERE id=?').get(p.id).text });
 });
 r.post('/reports', (req, res) => {
   const type = ['post', 'comment', 'user', 'story'].includes(req.body?.type) ? req.body.type : null;
@@ -415,6 +454,7 @@ function hydrateMsg(m) {
   if (m.kind === 'order') ref = db.prepare('SELECT id,product_id,product_name product,model_label model,model_image image,size,qty,price,kind,status,pay_status FROM orders WHERE id=?').get(m.ref_id) || null;
   if (m.kind === 'profile') ref = lite(db.prepare('SELECT * FROM users WHERE id=?').get(m.ref_id));
   if (m.kind === 'story_reply') { const s = db.prepare('SELECT media,media_type,caption FROM stories WHERE id=?').get(m.ref_id); ref = s ? { media: s.media_type === 'image' ? s.media : '', caption: s.caption } : null; }
+  if (m.deleted) return { id: m.id, from_id: m.from_id, to_id: m.to_id, text: '', kind: 'deleted', ref: null, read: !!m.read, created_at: m.created_at };
   return { id: m.id, from_id: m.from_id, to_id: m.to_id, text: m.text, kind: m.kind, ref, read: !!m.read, created_at: m.created_at };
 }
 r.get('/conversations', (req, res) => {
@@ -424,16 +464,22 @@ r.get('/conversations', (req, res) => {
     const u = db.prepare('SELECT * FROM users WHERE id=?').get(o); if (!u) return null;
     const last = db.prepare('SELECT * FROM messages WHERE (from_id=? AND to_id=?) OR (from_id=? AND to_id=?) ORDER BY id DESC LIMIT 1').get(me, o, o, me);
     const unread = db.prepare('SELECT COUNT(*) c FROM messages WHERE from_id=? AND to_id=? AND read=0').get(o, me).c;
-    const preview = last.kind === 'text' || last.kind === 'story_reply' ? last.text : { post: '📷 Publicación compartida', challenge: '🏆 Reto compartido', profile: '👤 Perfil compartido', order: '🛍️ Pedido de tienda' }[last.kind];
+    const preview = last.deleted ? 'Mensaje eliminado' : last.kind === 'text' || last.kind === 'story_reply' ? last.text : { post: '📷 Publicación compartida', challenge: '🏆 Reto compartido', profile: '👤 Perfil compartido', order: '🛍️ Pedido de tienda' }[last.kind];
     return { user: lite(u), last: { text: preview, from_me: last.from_id === me, created_at: last.created_at }, unread };
   }).filter(Boolean).sort((a, b) => (a.last.created_at < b.last.created_at ? 1 : -1));
   res.json(out);
 });
 r.get('/messages/:uid', (req, res) => {
   const me = req.user.id, o = +req.params.uid;
+  if (!db.prepare('SELECT 1 FROM users WHERE id=?').get(o)) return res.status(404).json({ error: 'Usuario no encontrado' });
   db.prepare('UPDATE messages SET read=1 WHERE from_id=? AND to_id=? AND read=0').run(o, me);
   const rows = db.prepare('SELECT * FROM messages WHERE (from_id=? AND to_id=?) OR (from_id=? AND to_id=?) ORDER BY id DESC LIMIT 150').all(me, o, o, me).reverse();
   res.json({ user: lite(db.prepare('SELECT * FROM users WHERE id=?').get(o)), messages: rows.map(hydrateMsg) });
+});
+r.delete('/messages/:uid/:id', (req, res) => { // deshacer envío: solo mensajes propios
+  const m = db.prepare('SELECT * FROM messages WHERE id=? AND from_id=? AND to_id=?').get(+req.params.id, req.user.id, +req.params.uid);
+  if (!m) return res.status(404).json({ error: 'Mensaje no encontrado' });
+  db.prepare("UPDATE messages SET deleted=1, text='' WHERE id=?").run(m.id); res.json({ ok: true });
 });
 r.post('/messages/:uid', (req, res) => {
   const o = +req.params.uid; const kind = ['text', 'post', 'challenge', 'profile'].includes(req.body?.kind) ? req.body.kind : 'text';

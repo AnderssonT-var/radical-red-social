@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS comments(
   id INTEGER PRIMARY KEY AUTOINCREMENT, post_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
   text TEXT NOT NULL, deleted INTEGER DEFAULT 0, created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS comment_likes(comment_id INTEGER NOT NULL, user_id INTEGER NOT NULL, created_at TEXT DEFAULT (datetime('now')), PRIMARY KEY(comment_id,user_id));
 CREATE TABLE IF NOT EXISTS stories(
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
   kind TEXT DEFAULT 'normal',          -- normal | gym | challenge | pr | event
@@ -248,6 +249,9 @@ for (const c of ["pay_status TEXT DEFAULT 'pendiente'", "pay_proof TEXT DEFAULT 
 for (const c of ['owner_id INTEGER', 'assigned_by INTEGER', "note TEXT DEFAULT ''"]) { try { db.exec('ALTER TABLE routines ADD COLUMN ' + c); } catch {} } // rutinas personales / asignadas
 for (const c of ['drop_sets INTEGER DEFAULT 0', "drop_note TEXT DEFAULT ''", "tip TEXT DEFAULT ''"]) { try { db.exec('ALTER TABLE routine_exercises ADD COLUMN ' + c); } catch {} } // drop sets y sugerencias
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_routine_owner ON routines(owner_id)'); } catch {}
+for (const c of ['parent_id INTEGER', 'pinned INTEGER DEFAULT 0']) { try { db.exec('ALTER TABLE comments ADD COLUMN ' + c); } catch {} } // respuestas y comentario fijado
+for (const c of ['edited_at TEXT', 'no_comments INTEGER DEFAULT 0']) { try { db.exec('ALTER TABLE posts ADD COLUMN ' + c); } catch {} } // editar descripción / desactivar comentarios
+for (const c of ['deleted INTEGER DEFAULT 0']) { try { db.exec('ALTER TABLE messages ADD COLUMN ' + c); } catch {} } // deshacer envío
 try { db.exec('ALTER TABLE routine_exercises ADD COLUMN exercise_id INTEGER'); } catch {} // enlace a la biblioteca de ejercicios
 db.exec(`CREATE TABLE IF NOT EXISTS exercises(
   id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT UNIQUE NOT NULL, name TEXT NOT NULL, muscle TEXT NOT NULL, secondary TEXT DEFAULT '[]', equipment TEXT DEFAULT '', level TEXT DEFAULT 'principiante',

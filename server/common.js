@@ -129,7 +129,7 @@ function hydratePosts(rows) {
     let meta = {}; try { meta = JSON.parse(r.meta || '{}'); } catch {}
     return {
       type: 'post', id: r.id, kind: r.kind, text: r.text, media: r.media, media_type: r.media_type, location: r.location,
-      visibility: r.visibility, meta, created_at: r.created_at,
+      visibility: r.visibility, meta, created_at: r.created_at, edited: !!r.edited_at, no_comments: !!r.no_comments,
       author: r.user_id ? { id: r.user_id, name: r.name, username: r.username, avatar: r.avatar, role: r.role, creator: !!r.creator } : { id: 0, name: 'RADICAL', username: 'radical', avatar: '', role: 'gym' },
       likes: r.likes, reactions: rx[r.id] || {}, my_reaction: r.liked ? (r.my_reaction || 'fire') : '', comments: r.comments, liked: !!r.liked, saved: !!r.saved,
       tags: tags.filter((t) => t.post_id === r.id).map(({ post_id, ...t }) => t),

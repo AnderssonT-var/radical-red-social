@@ -98,8 +98,9 @@ app.use((req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'index.h
 // Errores (p.ej. archivo demasiado grande)
 app.use((err, req, res, next) => {
   console.error('[error]', err.message);
-  if (err.code !== 'BAD_TYPE' && err.code !== 'LIMIT_FILE_SIZE' && (err.status || 500) >= 500) errlog.log({ source: 'servidor', message: err.message, stack: err.stack, path: req.originalUrl.split('?')[0], method: req.method, status: 500, userId: req.user?.id, agent: req.get('user-agent') });
+  if (err.code !== 'BAD_TYPE' && err.code !== 'LIMIT_FILE_SIZE' && err.type !== 'entity.parse.failed' && (err.status || 500) >= 500) errlog.log({ source: 'servidor', message: err.message, stack: err.stack, path: req.originalUrl.split('?')[0], method: req.method, status: 500, userId: req.user?.id, agent: req.get('user-agent') });
   if (err.code === 'BAD_TYPE') return res.status(400).json({ error: 'Formato no admitido: sube una foto JPG, PNG o WEBP (o un video MP4/MOV)' });
+  if (err.type === 'entity.parse.failed' || err.status === 400) return res.status(400).json({ error: 'Datos no válidos' });
   const msg = err.code === 'LIMIT_FILE_SIZE' ? 'El archivo es demasiado grande (máx. 120 MB)' : 'Ocurrió un error en el servidor';
   res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : 500).json({ error: msg });
 });

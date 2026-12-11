@@ -74,8 +74,25 @@ export async function payBanner() {
   try {
     const b = await api('pagos/banner'); if (!b.applies || b.state === 'al_dia' || b.state === 'exento') return '';
     const msg = b.pending ? ['Comprobante en revisión', 'Te avisaremos cuando lo aprueben'] : b.state === 'por_vencer' ? [b.left === 0 ? 'Tu membresía vence hoy' : `Tu membresía vence en ${b.left} día${b.left === 1 ? '' : 's'}`, 'Toca para renovar y subir tu comprobante'] : b.state === 'vencido' ? ['Tu membresía está vencida', 'Toca para renovar y subir tu comprobante'] : ['Falta registrar tu pago', 'Toca para subir tu comprobante'];
+    payGate(b);
     return `<a class="poll-banner pay-banner ${b.state === 'por_vencer' ? 'amber' : b.pending ? '' : 'red'}" href="#/membresia">${ico('wallet', 20)}<span><b>${msg[0]}</b><small>${msg[1]}</small></span>${ico('chevR', 18)}</a>`;
   } catch { return ''; }
+}
+
+// aviso destacado (una vez al día) cuando la membresía ya terminó o vence hoy/mañana
+function payGate(b) {
+  try {
+    const hot = b.state === 'vencido' || b.state === 'sin_pago' || (b.state === 'por_vencer' && b.left <= 1);
+    if (!hot || b.pending) return;
+    const key = 'pay-gate-' + new Date().toLocaleDateString('en-CA'); if (localStorage.getItem(key)) return; localStorage.setItem(key, '1');
+    const title = b.state === 'vencido' ? 'Tu membresía terminó' : b.state === 'sin_pago' ? 'Activa tu membresía' : b.left === 0 ? 'Tu membresía vence hoy' : 'Tu membresía vence mañana';
+    const sub = b.state === 'vencido' ? `Venció el ${fdate(b.until)}. Renueva para seguir entrenando y participando en los retos.` : b.state === 'sin_pago' ? 'Aún no registras tu pago. Sube tu comprobante para activar tu cuenta.' : `Vigente hasta el ${fdate(b.until)}. Renueva a tiempo para no perder tu racha.`;
+    setTimeout(() => {
+      const sh = sheet(`<div class="order-ok"><span class="ok-ic" style="background:${b.state === 'por_vencer' ? 'var(--amber)' : 'var(--red)'}">${ico('wallet', 30)}</span><h3>${title}</h3><p class="muted">${esc(sub)}</p>
+        <a class="btn block lg" href="#/membresia" data-close>${ico('camera', 18)} Renovar y subir comprobante</a><button class="btn block ghost" data-close>Más tarde</button></div>`, { title: '' });
+      sh.el.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) sh.close(); });
+    }, 900);
+  } catch {}
 }
 
 // ================================================================= Panel del dueño
@@ -102,8 +119,8 @@ async function tSummary(b) {
   ${d.pending ? `<a class="poll-banner" data-act="payTab" data-v="revisar">${ico('clock', 20)}<span><b>${d.pending} comprobante${d.pending > 1 ? 's' : ''} por revisar</b><small>Toca para aprobar o rechazar</small></span>${ico('chevR', 18)}</a>` : ''}
   <section class="card pad"><h4 class="blk-h flat">Ingresos por mes</h4><div class="bars">${d.months.map((x) => `<div class="bar-col"><div class="bar-g"><i class="b1" style="height:${x.total_c / mx * 100}%" title="${money(x.total_c)}"></i></div><small>${mn(x.m)}</small></div>`).join('')}</div>
     <small class="muted">Total histórico: ${money(d.income_total.s)} · Ingreso mensual esperado si todos pagan: ${money(d.expected_c)}</small></section>
-  <section class="card pad"><div class="row between"><h4 class="blk-h flat">Por vencer</h4><button class="link-btn" data-act="payRemindSeg" data-s="por_vencer">Recordar a todos</button></div>${d.upcoming.length ? d.upcoming.map(mini).join('') : '<p class="muted">Nadie por vencer 🎉</p>'}</section>
-  <section class="card pad"><div class="row between"><h4 class="blk-h flat">Vencidos</h4><button class="link-btn" data-act="payRemindSeg" data-s="vencido">Recordar a todos</button></div>${d.overdue.length ? d.overdue.map(mini).join('') : '<p class="muted">Sin vencidos</p>'}</section>
+  <section class="card pad"><div class="row between"><h4 class="blk-h flat">Por vencer · ${c.por_vencer}</h4><span><button class="link-btn" data-act="payGo" data-f="por_vencer">Ver todos</button> <button class="link-btn" data-act="payRemindSeg" data-s="por_vencer">Recordar a todos</button></span></div>${d.upcoming.length ? d.upcoming.map(mini).join('') : '<p class="muted">Nadie por vencer 🎉</p>'}</section>
+  <section class="card pad"><div class="row between"><h4 class="blk-h flat">Vencidos · ${c.vencido}</h4><span><button class="link-btn" data-act="payGo" data-f="vencido">Ver todos</button> <button class="link-btn" data-act="payRemindSeg" data-s="vencido">Recordar a todos</button></span></div>${d.overdue.length ? d.overdue.map(mini).join('') : '<p class="muted">Sin vencidos</p>'}</section>
   <section class="card pad"><h4 class="blk-h flat">Este mes por método</h4>${d.methods.length ? d.methods.map((m) => `<div class="pay-bar"><span>${esc(m.method)}</span><div class="bar-h">${bar(m.total_c, d.income_month.s)}</div><b>${money(m.total_c)}</b></div>`).join('') : '<p class="muted">Sin ingresos este mes</p>'}
     ${d.plans.length > 1 ? `<h4 class="blk-h flat" style="margin-top:12px">Por plan</h4>${d.plans.map((m) => `<div class="pay-bar"><span>${esc(m.plan)}</span><div class="bar-h">${bar(m.total_c, d.income_month.s)}</div><b>${money(m.total_c)}</b></div>`).join('')}` : ''}</section>
   <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn sm" data-act="payManual">${ico('plus', 14)} Registrar pago</button><button class="btn sm ghost" data-act="payInit">Inicializar miembros</button><a class="btn sm ghost" href="/api/pagos/admin/export.csv">Exportar CSV</a></div>`;

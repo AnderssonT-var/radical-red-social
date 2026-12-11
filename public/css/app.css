@@ -470,3 +470,4 @@ body.auth-mode .app { display: block; } body.auth-mode .main, body.auth-mode .vi
 /* reseñas (panel admin) */
 .rv-card { margin-bottom: 10px; } .rv-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; } .rv-stars { color: #ff9a3d; letter-spacing: 2px; font-size: 15px; } .rv-stars s { color: var(--line, #3a3a42); text-decoration: none; }
 .rv-card p { color: var(--text-2, #c9c9d1); margin: 4px 0 10px; white-space: pre-wrap; word-break: break-word; } .rv-act { display: flex; gap: 8px; }
+.cm.reply { margin-left: 44px; } .cm .grow { flex: 1; min-width: 0; } .cm-meta .link-btn { text-decoration: none; color: var(--mut); font-weight: 700; font-size: 12px; } .cm-like { flex: none; margin-top: 4px; } .cm-like.on { color: var(--red); }

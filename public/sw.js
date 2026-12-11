@@ -1,5 +1,5 @@
 // Service worker RADICAL: la app (shell) funciona al abrirse sin red; los datos siempre vienen del servidor.
-const VERSION = 'radical-v33';
+const VERSION = 'radical-v34';
 const SHELL = ['/', '/app', '/css/app.css', '/js/main.js', '/js/core.js', '/js/feed.js', '/js/game.js', '/js/profile.js', '/js/compose.js', '/js/inbox.js', '/js/admin.js', '/js/pagos.js', '/js/store.js', '/js/rutinas.js', '/js/encuestas.js', '/js/push.js', '/js/offline.js', '/js/legal.js', '/img/logo-mark.svg', '/img/logo-h.svg', '/img/logo-stack.svg',
   '/manifest.webmanifest', '/icons/icon-192.png', '/fonts/Inter-Medium.woff2', '/fonts/Inter-SemiBold.woff2', '/fonts/Inter-ExtraBold.woff2'];
 

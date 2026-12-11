@@ -1,6 +1,6 @@
 // Mensajes privados y notificaciones
 import { pushCard, pushMode } from './push.js';
-import { ORDER_ST, $, $$, esc, api, state, ico, avatar, ago, hhmm, dayLabel, linkify, empty, toast, actions, forms, route, go, onCleanup, refreshCounters, parse, chip, sheet } from './core.js';
+import { ORDER_ST, $, $$, esc, api, state, ico, avatar, ago, hhmm, dayLabel, linkify, empty, toast, actions, forms, route, go, onCleanup, refreshCounters, parse, chip, sheet, confirmBox } from './core.js';
 
 // ---------------------------------------------------------------- lista de conversaciones
 route('/mensajes', async (el) => {
@@ -24,9 +24,10 @@ function bubble(m, me) {
   else if (m.kind === 'profile' && m.ref) body = `<a class="share-card" href="#/u/${m.ref.id}">${avatar(m.ref, 44)}<div><small>Perfil</small><span>${esc(m.ref.name)} · @${esc(m.ref.username)}</span></div></a>`;
   else if (m.kind === 'order' && m.ref) body = `<a class="share-card order" href="#/tienda/${m.ref.product_id}"><img src="${esc(m.ref.image)}" alt=""><div><small>${m.ref.kind === 'reserva' ? 'Reserva' : 'Pedido'} · ${esc(ORDER_ST[m.ref.status] || m.ref.status)}</small><span>${esc(m.ref.product)}</span><small>${esc(m.ref.model || '')}${m.ref.model ? ' · ' : ''}Talla ${esc(m.ref.size || 'única')} · x${m.ref.qty}</small></div></a>`;
   else if (m.kind === 'story_reply') body = `<div class="reply-tag">${ico('camera', 12)} Respondió a una historia${m.ref?.caption ? ': ' + esc(m.ref.caption) : ''}</div>${m.text ? `<p>${linkify(m.text)}</p>` : ''}`;
+  else if (m.kind === 'deleted') body = `<p class="muted"><i>Mensaje eliminado</i></p>`;
   else if (!m.ref && m.kind !== 'text') body = `<p class="muted">Contenido no disponible</p>`;
   else body = `<p>${linkify(m.text)}</p>`;
-  return `<div class="msg ${mine ? 'mine' : ''}" data-id="${m.id}"><div class="bub">${body}<span class="mt">${hhmm(m.created_at)}${mine ? `<i class="tick ${m.read ? 'read' : ''}">${ico('check', 11)}${ico('check', 11)}</i>` : ''}</span></div></div>`;
+  return `<div class="msg ${mine ? 'mine' : ''}" data-id="${m.id}"><div class="bub" ${mine && m.kind !== 'deleted' ? 'data-act="unsend" data-uid="' + m.to_id + '" data-mid="' + m.id + '"' : ''}>${body}<span class="mt">${hhmm(m.created_at)}${mine ? `<i class="tick ${m.read ? 'read' : ''}">${ico('check', 11)}${ico('check', 11)}</i>` : ''}</span></div></div>`;
 }
 function withDays(list, me) {
   let last = ''; return list.map((m) => { const d = dayLabel(m.created_at); const sep = d !== last ? `<div class="day-sep"><span>${d}</span></div>` : ''; last = d; return sep + bubble(m, me); }).join('');
@@ -43,6 +44,7 @@ route('/mensajes/(\\d+)', async (el, uid) => {
   }, 4000);
   onCleanup(() => clearInterval(poll));
 }, { name: 'chat', skeleton: false });
+actions.unsend = async (el) => { if (!(await confirmBox('¿Eliminar este mensaje para todos?', 'Eliminar', true))) return; await api(`messages/${el.dataset.uid}/${el.dataset.mid}`, { method: 'DELETE' }); const b = el.querySelector('p, .share-card, .reply-tag'); el.innerHTML = '<p class="muted"><i>Mensaje eliminado</i></p>'; el.removeAttribute('data-act'); };
 forms.send = async (f) => {
   const text = f.text.value.trim(); if (!text) return; f.text.value = '';
   const m = await api('messages/' + f.dataset.uid, { method: 'POST', body: { text } });

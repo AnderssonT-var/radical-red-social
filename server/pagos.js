@@ -14,7 +14,7 @@ const cfg = () => ({
   symbol: getSetting('pay.symbol') || getSetting('store.currency') || '$',
   instructions: getSetting('pay.instructions') || getSetting('store.payment_info') || '',
   remind_days: Math.min(30, Math.max(1, parseInt(getSetting('pay.remind_days'), 10) || 5)),
-  admin_review: getSetting('pay.admin_review') === '1',
+  admin_review: getSetting('pay.admin_review') !== '0', // por defecto los administradores también gestionan pagos
   auto_remind: getSetting('pay.auto_remind') !== '0',
   methods: (getSetting('pay.methods') || 'Transferencia,Depósito,Efectivo,Otro').split(',').map((x) => x.trim()).filter(Boolean),
 });
@@ -119,7 +119,9 @@ r.post('/pagos/submit', upload.single('proof'), (req, res) => {
   const plan = db.prepare('SELECT * FROM pay_plans WHERE id=? AND active=1').get(+b.plan_id) || mainPlan();
   if (!plan) { drop(); return res.status(400).json({ error: 'No hay planes disponibles' }); }
   const pm = db.prepare('SELECT * FROM pay_members WHERE user_id=?').get(req.user.id);
-  let amount = cents(b.amount); if (amount == null || amount <= 0) amount = priceOf(pm, plan);
+  let amount = cents(b.amount);
+  if (String(b.amount ?? '').trim() !== '' && (amount == null || amount <= 0)) { drop(); return res.status(400).json({ error: 'Monto no válido' }); }
+  if (amount == null || amount <= 0) amount = priceOf(pm, plan);
   const paid_on = isDay(b.paid_on) && b.paid_on <= L.addDays(L.todayStr(), 1) ? b.paid_on : L.todayStr();
   const hash = crypto.createHash('sha1').update(fs.readFileSync(f.path)).digest('hex');
   if (db.prepare("SELECT 1 FROM payments WHERE proof_hash=? AND status IN ('pending','approved')").get(hash)) { drop(); return res.status(409).json({ error: 'Este comprobante ya fue enviado antes' }); }
@@ -315,6 +317,19 @@ function runReminders(force) {
     if (db.prepare('SELECT 1 FROM pay_reminders WHERE user_id=? AND due=? AND kind=?').get(x.id, x.until, kind)) continue;
     db.prepare('INSERT OR IGNORE INTO pay_reminders(user_id,due,kind) VALUES(?,?,?)').run(x.id, x.until, kind);
     L.notify(x.id, 'pago', remindText(x), '#/membresia'); n++;
+  }
+  // resumen diario para quienes gestionan los pagos: vencidos, por vencer y comprobantes pendientes
+  const rows = memberRows().filter((x) => !x.exempt);
+  const over = rows.filter((x) => x.state === 'vencido').length, soon = rows.filter((x) => x.state === 'por_vencer').length, none = rows.filter((x) => x.state === 'sin_pago').length;
+  const pend = db.prepare("SELECT COUNT(*) c FROM payments WHERE status='pending'").get().c;
+  if (over + soon + none + pend > 0) {
+    const day = L.todayStr(); const bits = [];
+    if (over) bits.push(`${over} vencido${over === 1 ? '' : 's'}`); if (soon) bits.push(`${soon} por vencer`); if (none) bits.push(`${none} sin pago`); if (pend) bits.push(`${pend} comprobante${pend === 1 ? '' : 's'} por revisar`);
+    for (const rid of reviewers()) {
+      if (db.prepare("SELECT 1 FROM pay_reminders WHERE user_id=? AND due=? AND kind='adm'").get(rid, day)) continue;
+      db.prepare("INSERT OR IGNORE INTO pay_reminders(user_id,due,kind) VALUES(?,?,'adm')").run(rid, day);
+      L.notify(rid, 'pago', `💳 Pagos de hoy: ${bits.join(' · ')}`, '#/admin/pagos'); n++;
+    }
   }
   db.prepare("DELETE FROM pay_reminders WHERE at < datetime('now','-400 days')").run();
   return n;
