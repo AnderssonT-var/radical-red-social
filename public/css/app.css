@@ -381,6 +381,7 @@ body.auth-mode .app { display: block; } body.auth-mode .main, body.auth-mode .vi
 .dot-o.soft { background: #ffb18c; }
 .ex-filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 2px 0 6px; } .ex-filters select { flex: 1 1 150px; min-width: 0; } .ex-filters .seg { margin: 0; }
 .ex-chips { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 4px 0 2px; } .ex-chips .pill-f { padding: 6px 12px; border-radius: 999px; background: var(--card2); border: 1px solid var(--line2); color: var(--mut); font-weight: 700; font-size: 13px; } .ex-chips .pill-f.on { background: var(--orange); border-color: var(--orange); color: #fff; }
+.ex-count { text-align: right; }
 .chip-x { background: var(--orange-a); color: var(--orange2); border: 1px solid var(--orange); border-radius: 999px; padding: 6px 12px; font-weight: 700; font-size: 13px; }
 .link-btn { color: var(--orange2); font-weight: 700; font-size: 13px; text-decoration: underline; }
 .rt-filters .pill-f small { opacity: .7; margin-left: 3px; font-weight: 600; }
