@@ -39,7 +39,7 @@ export async function updateSync() {
   el.textContent = off ? `Sin conexión · mostrando lo último guardado${net.pending ? ` · ${net.pending} por subir` : ''}` : `Subiendo ${net.pending} pendiente${net.pending === 1 ? '' : 's'}…`;
   el.classList.toggle('show', off || net.pending > 0);
 }
-export async function api(path, { method = 'GET', body, form } = {}) {
+export async function api(path, { method = 'GET', body, form, quiet = false } = {}) {
   const bare = path.split('?')[0]; let lastUid = 0; try { lastUid = +localStorage.getItem('lastUid') || 0; } catch {}
   const uid = state.user?.id || (bare === 'auth/me' ? lastUid : 0), ckey = bare === 'config' ? '0|config' : bare === 'auth/me' ? 'me|auth/me' : uid + '|' + path, cacheable = !NOCACHE.test(bare) && (uid || bare === 'config' || bare === 'auth/me');
   const qid = state.user?.id;
@@ -61,7 +61,7 @@ export async function api(path, { method = 'GET', body, form } = {}) {
       await updateSync();
       return { ok: true, queued: true, points: 0 };
     }
-    if (navigator.onLine !== false) window.__report?.('Fallo de red al llamar /api/' + bare.replace(/\d+/g, ':id'), '', 'warn');
+    if (!quiet && navigator.onLine !== false && !document.hidden) window.__report?.('Fallo de red al llamar /api/' + bare.replace(/\d+/g, ':id'), `Sin respuesta del servidor (${method}). Conexión: ${navigator.connection?.effectiveType || 'desconocida'}${navigator.connection?.saveData ? ' · ahorro de datos' : ''}. Suele ser Wi-Fi inestable o el equipo saliendo de reposo.`, 'warn');
     throw new Error('Sin conexión. Revisa tu internet.');
   }
   let data = {}; try { data = await res.json(); } catch {}
@@ -328,6 +328,8 @@ export async function render() {
 }
 window.addEventListener('hashchange', render);
 
-export async function refreshCounters() {
-  try { state.counters = await api('counters'); window.dispatchEvent(new Event('counters')); } catch {}
+/** Insignias de notificaciones/mensajes. Se consulta en segundo plano: si falla (Wi-Fi inestable, equipo saliendo de reposo) se reintenta una vez sin molestar ni reportar. */
+export async function refreshCounters(retry = true) {
+  try { state.counters = await api('counters', { quiet: true }); window.dispatchEvent(new Event('counters')); }
+  catch { if (retry) setTimeout(() => refreshCounters(false), 4000); }
 }
